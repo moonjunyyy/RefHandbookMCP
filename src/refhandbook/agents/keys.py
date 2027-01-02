@@ -75,6 +75,9 @@ MODELS_KEPT = 500
 RELIST = 24 * 3600.0  # seconds a model list is taken as current: the runner reads an older one again (crew._relist)
 
 
+# the keys of a model's info that the runner learned, not the provider said (relist keeps them apart)
+LEARNED = ("refused", "refuses")
+
 class KeyError_(ValueError):
     pass
 
@@ -332,13 +335,19 @@ class KeyStore:
                 info[m], old = dict(catalog[m]), was.get(m) or {}
                 if old.get("refused") and ("effort" not in old or old["effort"] == info[m].get("effort")):
                     info[m]["refused"] = old["refused"]
+                # what a model refused of a request stays while the provider says the same of it (learned() drops the keys
+                # the runner adds)
+                if old.get("refuses") and {k: v for k, v in old.items() if k not in LEARNED} == info[m]:
+                    info[m]["refuses"] = old["refuses"]
             db.execute("UPDATE api_keys SET models = ?, model_info = ?, listed = ? WHERE uid = ? AND provider = ? AND label = ?",
                        (json.dumps(ms), json.dumps(info), time.time(), uid, provider, label))
         return info
 
-    def learn(self, uid: str, provider: str, label: str, model: str, refused: list[str]) -> dict[str, Any]:
-        """Add effort levels `model` refused (a 400 naming the field) to what the key keeps of it, so the
-        next agent sends a level it takes from its first call. Returns the model's info."""
+    def learn(self, uid: str, provider: str, label: str, model: str, refused: list[str] = (),
+              refuses: list[str] = ()) -> dict[str, Any]:
+        """Add what `model` refused to what the key keeps of it — effort levels (`refused`) and the fields of a request
+        (`refuses`, providers.Adapter.left_out: a 400 naming one) — so the next agent asks as it takes from its first
+        call. Returns the model's info."""
         with self._db() as db:
             row = db.execute("SELECT model_info FROM api_keys WHERE uid = ? AND provider = ? AND label = ?",
                              (uid, provider, label)).fetchone()
@@ -346,7 +355,10 @@ class KeyStore:
                 raise KeyError_(f"no {provider} key {label!r} registered for {uid}")
             info = json.loads(row[0] or "{}")
             m = info.setdefault(model, {})
-            m["refused"] = sorted(set(m.get("refused") or []) | set(refused))
+            if refused or m.get("refused"):
+                m["refused"] = sorted(set(m.get("refused") or []) | set(refused))
+            if refuses or m.get("refuses"):
+                m["refuses"] = sorted(set(m.get("refuses") or []) | set(refuses))
             db.execute("UPDATE api_keys SET model_info = ? WHERE uid = ? AND provider = ? AND label = ?",
                        (json.dumps(info), uid, provider, label))
         return m

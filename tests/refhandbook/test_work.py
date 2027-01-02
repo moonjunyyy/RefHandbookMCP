@@ -63,6 +63,26 @@ def test_start_lists_the_topics_with_what_is_open_in_each_the_ones_with_open_wor
     assert topics[1] == f"  {quiet}  quiet · A quiet topic"
 
 
+def test_what_the_user_said_of_themselves_is_put_in_front_of_a_conversation_by_code(hb):
+    """local-inference U64: the topic person holds what the user says of themselves across topics; its statements by the
+    user that are not finished are made into lines by code (query_api.person: newest first, cut at a bound), and start
+    puts them in front — what a model wrote there is not among them."""
+    from refhandbook import query_api
+
+    assert query_api.person() == "" and "PERSON (" not in work_api.start()
+    entry_api.entry_node("The user, as they say of themselves", name="person")
+    s = token(work_api.start())
+    work_api.add(s, "object", "전자공학을 전공했다", "person", by="user")
+    work_api.add(s, "directive", "짧고 정확하게 답받고 싶다", "person", by="user")
+    work_api.add(s, "claim", "아마 물리도 좋아할 것이다", "person")  # the model's: not the user's word
+    work_api.end(s)
+    assert query_api.person() == "- 짧고 정확하게 답받고 싶다\n- 전자공학을 전공했다"
+    out = work_api.start()
+    assert out.index("PERSON (what the user said of themselves, topic person") < out.index("HAVE (")
+    assert "- 전자공학을 전공했다" in out and "물리" not in out.split("HAVE (")[0]
+    assert query_api.person(limit=20) == "- 짧고 정확하게 답받고 싶다"
+
+
 def test_no_write_without_a_session_and_none_after_its_end(hb):
     entry_api.entry_node("Log chart", name="geo")
     for call in (lambda s: work_api.add(s, "claim", "x holds", "geo"), lambda s: work_api.set_field(s, "geo", "map", "m"),

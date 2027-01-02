@@ -281,6 +281,7 @@ html:has(dialog.whole[open]) { overflow: hidden; }  /* the window's whole width 
 .whole-head { position: absolute; inset: 0 0 auto; display: flex; align-items: center; gap: var(--s2); padding: calc(var(--s2) + env(safe-area-inset-top)) var(--s3) var(--s4); background: linear-gradient(var(--room-veil), transparent); pointer-events: none; }
 .whole-head p { flex: 1; min-width: 0; display: grid; margin: 0; } .whole-head p > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .whole-head p > span { color: var(--room-muted); }
 .whole-act { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; margin: 0; padding: 0; color: var(--room-ink); background: var(--room-veil); border: 0; border-radius: 50%; pointer-events: auto; }
+@media (max-width: 560px) { .whole-head { flex-wrap: wrap; justify-content: flex-end; gap: 0; } .whole-head p { flex: 1 0 100%; } .whole-head > .whole-act { flex: none; width: min(2.75rem, 12.5%); } }  /* the name has a line of its own, and every act is on the screen */
 .whole-act:hover { color: var(--room-ink); background: var(--room-lit); }
 .whole-act:is(.back, .next) { position: absolute; top: calc(50% - 1.375rem); } .whole-act.back { left: var(--s2); } .whole-act.next { right: var(--s2); }
 .whole-act[hidden], .picture-step[hidden] { display: none; }
@@ -296,6 +297,7 @@ html:has(dialog.whole[open]) { overflow: hidden; }  /* the window's whole width 
 .fine-row { display: grid; gap: var(--s1); justify-items: start; } .fine-maps { display: flex; flex-wrap: wrap; gap: var(--s1); }
 .fine-map { width: 3.6rem; height: 1.9rem; min-height: 0; margin: 0; padding: 0; font-size: var(--small-size); font-weight: 400; color: var(--text); background: var(--soft); border: 1px solid var(--line); border-radius: var(--control-radius); box-shadow: none; }
 .fine-map[aria-pressed=true] { outline: 3px solid var(--accent); outline-offset: 1px; }
+.fine-with { display: flex; align-items: center; gap: var(--s2); } .fine-with > label { margin: 0; }
 .fine-more > summary { cursor: pointer; font-weight: 500; } .fine-more > :not(summary) { margin-top: var(--s3); }
 .fine-as { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); padding-top: var(--s3); border-top: 1px solid var(--line); } .fine-as button { margin: 0; }
 @media (max-width: 560px) { .room-sheet { inset: auto 0 0; width: 100%; max-height: 52%; border-radius: var(--panel-radius) var(--panel-radius) 0 0; } }  /* at the foot: the picture is seen over it */

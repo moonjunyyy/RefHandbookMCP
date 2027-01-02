@@ -329,6 +329,19 @@ loop:
     document names for the field, found along `effort_path`): which of them one model takes is not said
     there. Where nothing is said, the 400 above finds the levels, and the runner keeps them with the key
     (`refused`), so the next agent starts from them.
+  - **What a model refuses of a request, by one rule** (2027-01-02, agent-providers U14 · local-inference U63):
+    every field a request carries that a model may refuse is one row of `Adapter.fields` (`providers.Field`: its
+    place, how the provider's errors name it, its rank, and what is done — left out; the next level, for effort;
+    the named items of a list, for Gemini's safety; another name, for Chat Completions' `max_tokens` →
+    `max_completion_tokens`). One reader, `Adapter._yielded`, holds a 400 against the fields sent: of those it names,
+    the lowest rank yields — a level down (0), top_p (1), temperature (2), being shown the thinking (3), the adapter's
+    own (4–5: safety, fallbacks, include, stream_options), the output's bound (6), the tools (7) — and stays so for
+    that model (`left_out`, `refused`). What was refused is kept with the key (`refuses` beside `refused`, while the
+    provider says the same of the model), so the next agent asks as the model takes from its first call. Gemini's
+    image models (Nano Banana) refuse `maxOutputTokens` and function calling: they are asked without them, and a model
+    that takes no tools says so (`Step.no_tools`): its text, and the pictures it made (`Step.pictures`, kept as the
+    run's files `drawn/`, named on the agent as `drawn`), is its answer — a chat's reply — and it finishes there. The
+    runner knows it from then on: its brief has no steps to call, and no handbook session is opened for it.
   - A key's model list is read again by the runner, the one process that can open the key, when it is
     older than `keys.RELIST` (a day): new models and levels come in without the key being registered again.
   - A `fake` adapter replays scripted turns for tests.
@@ -411,9 +424,16 @@ round, and never in a flow that draws its own end.
 |---|---|---|
 | a block with no arrow finishes, or an arrow to the end is taken | done | merged |
 | a block would run more than `max_visits` times, or names no arrow it has | done, result `partial`, the reason | merged |
+| a block's agent uses up its model turns without finishing, even in its last | done, result `partial` (what it last wrote), the reason | merged |
 | a block cannot be opened (a refusal other than "no slot just now") | the same | merged |
-| a block's agent fails, or its model turns are used up | failed, the reason | left on `run/<hex>` |
+| a block's agent fails | failed, the reason | left on `run/<hex>` |
 | the run's tokens or cost are used up; the user cancels | cancelled | left on `run/<hex>` |
+
+An agent at its turn limit that did not finish in its last turn (the one that offers finish alone) is ended with what it
+last wrote, as `partial` — a chat's block that replied, with its reply, as `done` — and cancelled only where finishing is
+refused (2027-01-02, agent-providers U15 T18: run:2d64514d failed at its last block with 13.75 USD spent and the blocks
+before it lost from its result). A flow ends at such a block: no block after it spends more. A run cancelled, or ended
+failed, stops its sandbox commands still queued or running (`crew._stop_jobs`, T20): none goes on to its bound unread.
 
 "No slot just now" is the one refusal the conductor waits on: the block before is still giving its place
 back.
@@ -454,6 +474,29 @@ The flow editor does not draw the field yet; a preset saved there keeps none.
 | `safety: {category: threshold}` | Gemini's safety filters (providers.GEMINI_SAFETY: the categories and thresholds as its API names them, in the agents' options as `safety.gemini`; a category not set keeps the model's default, Off from Gemini 2.5 on). The block's agent and every helper under it are asked with them (Options.safety, Crew._safety); a category the model refuses (a 400 naming it) is left out for that model from then on. Another provider has none, and is sent none |
 | `sampling: {temperature, top_p, max_output}` | How the block's model samples (the site's chat: its settings, docs/inference.md): `temperature` 0–2, `top_p` 0–1, `max_output` a whole number of tokens (unset: providers.Options' 16000); one not set is the provider's own. Sent under each provider's names (Adapter.sampling_paths: Gemini's `generationConfig.temperature`/`topP`). The block's agent and every helper under it are asked with them (Crew._nearest); a field the model refuses (a 400 naming it: Claude's newer models take temperature or top_p, not both, and with thinking on only temperature 1; OpenAI's reasoning models neither) is left out for that model from then on, and where both are named top_p goes |
 | `pictures: [path, …]` | up to MAX_PICTURES (8: the runner's bound on one block, as MAX_STEPS is on a flow) files of the workspace (`/work/…`) shown to the agent as pictures with its first brief: png, jpg, gif, webp, PICTURE_BYTES (3.75 MB: 5 MB as base64, Claude's bound) each at most. What cannot be shown is said in the brief |
+
+A chat's block is briefed in the order it works (2027-01-02, local-inference U65; `crew._chat_brief`): its steps first —
+reply with the answer, then the open session's item in hand (the runner called start: neither start nor end), then
+finish — then the app's words for the turn (the block's command), the conversation (the run's goal), its sandbox, and last
+what it may look up: the orders every conversation gets (instructions.py) and what start showed, with the item in hand.
+Before, the conversation came first and the orders' first words told it to call start, which it has not got.
+
+An agent's `sh` waits on its command for `wait` seconds at most, and never more than `SH_WAIT_MAX` (1800 s) (2027-01-02,
+local-inference T104 · U66, agent-providers U15 T19): an agent's default is `SH_WAIT` (300 s; it was the command's own
+bound, the policy's timeout, with the agent's page still and its budget unchecked meanwhile), a chat's answer's
+`SH_WAIT_CHAT` (60 s). A command still
+running then goes on beside the work, and `sh` hands back its job: `sh(job=…)` waits on it again and reads it (a job of
+the same run only). A chat's turn was held once for the whole of dev's 36000 s by one Lean build, with no answer shown.
+A chat's block that has not called reply by its `CHAT_REPLY_BY`-th turn (4) is told with every result after it to reply
+now with what it has — the answer, or what it found so far and what it is still doing (U66: 42 turns of reading, no answer).
+
+Once it has replied the turn is answered (2027-01-02, local-inference U68): the block has `CHAT_AFTER_REPLY` (8) model
+turns for the handbook's work, then it is finished with its reply without another call (T108: a block that had answered
+went on to its turn limit, the run not ending). The conversation's next turn may be sent meanwhile: its block goes on
+from the conversation's session even while the block before still holds it — that session is ended ("went on in the
+conversation's next turn") and the new one goes on from it, taking back what it left in the queue (`work_api.opened`
+with `resume=False`) — and the block before, at its next step, is finished with its reply, the calls of that step not
+run (T109: two turns in one session, the first ending it under the second).
 
 Any agent's `read`, `write` and `ls` reach /work alone (a relative path is under its run's directory): another absolute
 path is refused with where it is — a folder of the user's that the run's policy mounts is in its shell (`sh`), anything

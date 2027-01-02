@@ -8,7 +8,8 @@
 //   state.runMode  how a run started now goes: done (after `runMs`) · slow (on until it is cancelled) · failed (the runner
 //                  says why) · refused (its start is refused, as for a key the person does not have) · writing (on, its
 //                  block has written the start of its answer: live) · replied (on, its block has answered: reply, and is
-//                  doing the handbook's work)
+//                  doing the handbook's work) · drew (done, its block's model made a picture: drawn, and wrote a line)
+//   state.person   what GET /agents/api/v1/person answers (local-inference U64): '' none
 //   state.uploads  every file put into the sandbox: {path, size} (docs/files.md §2, in one piece)
 //   state.runs     every run started: {id, body, began, mode, cancelled, session} — session: the RefHandbook session its
 //                  block works in (agents/crew.py opens one for a block whose flow says handbook)
@@ -21,7 +22,7 @@ module.exports = {
   state,
   reset() {
     Object.assign(state, { mode: 'ok', slowMs: 4000, asked: [], answer: (q) => `**받은 말**: ${q}\n\n- 하나\n- 둘\n\n$x^2$`,
-                           runMode: 'done', runMs: 700, runs: [], uploads: [], open: {} });
+                           runMode: 'done', runMs: 700, runs: [], uploads: [], open: {}, person: '' });
   },
   guides: ['chat'],
   pages: [['/chat', '.chat .chat-compose textarea']],
@@ -34,6 +35,7 @@ module.exports = {
     const up = UPLOAD.exec(path);
     if (up) return this.upload(up[1], method, route, body, json);
     if (path === '/agents/api/v1/files/raw') return route.fulfill({ status: 200, contentType: 'image/png', body: PNG });
+    if (path === '/agents/api/v1/person') return json(200, { text: state.person, topic: 'person' });  // what the person said of themselves
     if (!path.startsWith('/chat/api/v1/')) return null;
     if (!uid) return json(401, { error: { message: 'sign in first' } });
     if (state.mode === 'absent') return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><html><body></body></html>' });
@@ -92,7 +94,9 @@ module.exports = {
     // thinking where it was asked to (agents/team.py tree)
     const thought = r.body.flow.steps[0].reply?.thinking ? { thinking: r.mode === 'writing' ? '**말을** 읽는 중' : '**말을** 읽었다\n\n핸드북에 적는다' } : { thinking: '' };
     const chat = { ...(r.mode === 'writing' ? { live: said.slice(0, 14), reply: null, doing: '' }
-      : r.mode === 'replied' ? { live: said, reply: said, doing: 'ack' } : { live: '', reply: null, doing: 'pop' }), ...thought };
+      : r.mode === 'replied' ? { live: said, reply: said, doing: 'ack' }
+      : r.mode === 'drew' ? { live: '노을을 그렸어요', reply: '노을을 그렸어요', doing: '', drawn: [`/work/runs/${id.split(':')[1]}/drawn/a2-1.png`] }
+      : { live: '', reply: null, doing: 'pop' }), ...thought };
     return json(200, { id, title: r.body.title, phase, state: ENDED.includes(phase) ? 'closed' : 'open', goal: r.body.goal, flow: r.body.flow, session: r.session,
       error: phase === 'failed' ? 'the provider refused: overloaded' : null, usage: { input: 0, output: 0, cache_read: 0 },
       tree: [{ id: 'a1', conductor: true, steps: 0, children: [{ id: 'a2', block: '답하기', steps: Math.max(1, Math.floor(age / 250)), children: [], ...chat }] }],

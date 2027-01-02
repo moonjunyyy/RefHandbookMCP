@@ -206,6 +206,19 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 # what a block may set of a provider's safety filters (flows: safety): Gemini's categories and thresholds
                 "safety": {"gemini": {k: list(v) for k, v in P.GEMINI_SAFETY.items()}}}
 
+    # ── what the user has said of themselves (local-inference U64): for a chat's site model, in front of its first turn ──
+
+    @route("/person", ["GET"])
+    async def person(request: Request) -> Any:
+        from .. import graphs, query_api
+
+        uid = user(request)
+
+        def read() -> str:
+            with graphs.within(stores(uid)):
+                return query_api.person()
+        return {"text": await locked(read), "topic": query_api.PERSON}
+
     # ── a Lean file, checked ─────────────────────────────────────────────
 
     @route("/lean", ["POST"])

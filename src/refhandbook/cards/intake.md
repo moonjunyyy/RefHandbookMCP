@@ -4,7 +4,7 @@ KEYS: intake; a new message; the user wrote; take in the message; 접수; 새 �
 GOAL: every part of the message is a node or a queued item, so nothing of it is left to memory
 
 * Read the message whole, in the order it was written, before doing anything. An ability under CAN (start) whose situation this is: push(card=<its id>).
-1. IF it asks, decides or corrects something no node holds yet: its intents become directives, by the card >> sys-intent
+1. IF it asks, decides or corrects something no node holds yet: its intents become directives, by the card; what it says of the user themself, to the topic person >> sys-intent
 2. IF a node already holds what it asks (said again, narrowed): that node is changed, nothing added >> sys-restatement
 3. IF it rejects or corrects a node or a result: exactly what it corrects is changed >> sys-correction
 4. IF it asks why, says look, or asks about a step: the process is answered first >> sys-process-question

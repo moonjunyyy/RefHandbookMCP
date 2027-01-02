@@ -166,7 +166,7 @@ SAMPLING = {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0), "max_output": (1, 20
 def _sampling(v: Any, title: str) -> dict[str, float | int]:
     """How the block's model samples (the site's chat: its settings' temperature, top_p and most tokens, docs/inference.md
     §6): the ones it sets, in their ranges; one not set is the provider's own (max_output: providers.Options'). A model
-    that refuses one (a 400 naming it) is sent the others (providers.Adapter._sampling_refused)."""
+    that refuses one (a 400 naming it) is sent the others (providers.Adapter._yielded)."""
     if not v:
         return {}
     if not isinstance(v, dict) or set(v) - set(SAMPLING):
