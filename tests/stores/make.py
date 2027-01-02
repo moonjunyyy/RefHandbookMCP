@@ -20,6 +20,7 @@ OPENS = {  # the store -> what opens it: a class of the services, and what it is
     "apps": ("portal.apps:Store",), "blog": ("portal.blog:Blog", None), "shelf": ("portal.shelf:Shelf", SimpleNamespace(apps=()), None), "vault": ("portal.vault:Registry",), "calendar": ("portal.calendar:Store",), "mail": ("portal.mail:Store",),
     "auth": ("refhandbook.remote:SQLiteOAuthProvider",), "agent-keys": ("refhandbook.agents.keys:KeyStore",),
     "board": ("refhandbook.board:Board",), "reports": ("refhandbook.reports:Reports",),
+    "push": ("portal.notices:opened",),
     "acts": ("refhandbook.acts:Acts",), "acting": ("portal.acting:Choices", {})}
 SAME_FILE = {"reports": "board"}
 VALUES = {"TEXT": lambda i: f"글 {i}", "INTEGER": lambda i: i, "REAL": lambda i: i + 0.5, "BLOB": lambda i: bytes([i])}

@@ -77,6 +77,12 @@ CREATE TABLE IF NOT EXISTS standing (uid TEXT NOT NULL, app TEXT NOT NULL, kind 
 """),)),))
 
 
+def opened(path: str) -> Any:
+    db = stores.connect(path, FORM)
+    db.row_factory = _row
+    return db
+
+
 def speaker(site: Site, f: Facts, app: str) -> str:
     """The role whose service answers an app, or the things in it (the to-dos are the calendar's): who may speak of it."""
     at = next((a.upstream for a in site.apps if a.id == app), "") or next((x.upstream for x in site.things if x.app == app), "")
@@ -95,8 +101,7 @@ class Notices:
     def __init__(self, path: str, site: Site, *, origin: str, title: str, vapid: webpush.Vapid, hosts: tuple[str, ...],
                  groups_of: Callable[[str], set[str]], transport: webpush.Transport = webpush.post, background: bool = True):
         self._lock = threading.RLock()
-        self.db = stores.connect(path, FORM)
-        self.db.row_factory = _row
+        self.db = opened(path)
         self.site, self.origin, self.title, self.vapid, self.hosts = site, origin.rstrip("/"), title, vapid, hosts
         self.groups_of, self.transport = groups_of, transport
         self._pool = ThreadPoolExecutor(4, thread_name_prefix="push") if background else None
