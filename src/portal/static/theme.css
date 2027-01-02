@@ -133,3 +133,8 @@
    unless told otherwise; a word wider than its box is still broken, so nothing runs out of it. The rule is
    inherited: the site's pages and an app with parts of its own both have it from here, and no part repeats it. */
 :root { word-break: keep-all; overflow-wrap: break-word; line-break: strict; }
+
+/* what lies over what, one table (docs/frame.md R41): the header over the page's bars that stick, a list's day heads under
+   them, the list beside a text beside them; the rail of a list by date over the text it stands on */
+:root { --layer-inner: 1; --layer-group: 3; --layer-bar: 4; --layer-side: 5; --layer-rail: 6; --layer-head: 10;
+        --side-top: calc(var(--stuck, var(--head-h, 0px)) + var(--s3)); }

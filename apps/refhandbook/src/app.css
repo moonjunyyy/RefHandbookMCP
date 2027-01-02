@@ -96,7 +96,7 @@ ul.plain.holds > li { border-top: 0; break-inside: avoid; }  /* side by side: a 
 .kg-end { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: var(--s3); margin-left: auto; color: var(--muted); font-size: var(--small-size); }
 .kg-end code { min-width: 3.2em; text-align: right; font-size: var(--small-size); background: none; padding: 0; }
 .kg-near { color: var(--accent); font-weight: 600; }
-.kg-kind-head { position: sticky; top: calc(-1 * var(--s1)); z-index: 1; background-color: var(--card); border-bottom: 1px solid var(--line); font-weight: 600; }
+.kg-kind-head { position: sticky; top: calc(-1 * var(--s1)); z-index: var(--layer-inner); background-color: var(--card); border-bottom: 1px solid var(--line); font-weight: 600; }
 .kg-kind-head:not(:first-child) { margin-top: var(--s2); }
 .kg-path { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s2); margin: 0 0 var(--s2); color: var(--muted); font-size: var(--small-size); }
 /* the legend's marks switch what is shown */

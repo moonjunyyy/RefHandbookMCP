@@ -220,16 +220,3 @@ function hold(list: HTMLElement, r: Rail): void {
   r.el.addEventListener('pointerup', up, { signal });
   r.el.addEventListener('pointercancel', up, { signal });
 }
-
-/** What sticks at the top of `scope` besides the header (a bar of the page's own): the heads of its lists stay under it.
- * It says its height as --stuck on `scope`, as long as it sticks. */
-export function stuckUnder(bar: HTMLElement, scope: HTMLElement = bar.parentElement as HTMLElement): void {
-  const say = (): void => {
-    const sticks = getComputedStyle(bar).position === 'sticky' && !bar.hidden;
-    if (sticks) scope.style.setProperty('--stuck', `calc(var(--head-h, 0px) + ${Math.round(bar.getBoundingClientRect().height)}px)`);
-    else scope.style.removeProperty('--stuck');
-  };
-  const size = new ResizeObserver(() => { if (!bar.isConnected) size.disconnect(); else say(); });
-  size.observe(bar);
-  say();
-}
