@@ -54,14 +54,14 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   step('저장하기 전에 지금 메일로 해 본다: 받을 것과 지나칠 것', cols[0][0] === '3' && cols[1][0] === '5' && cols[0][1].join() === '겨울 콜로퀴엄에 초대합니다,Re: 회의실,세미나 자료를 올렸습니다' && !(await said('/messages')).all, JSON.stringify(cols));
   await shot('rules');
   await page.click('.mail-do button:has-text("저장")');
-  await page.waitForSelector('.mail-rows li');
-  await settled(3); await open('/mail', '.mail-rows li');
+  await page.waitForSelector('.mail-rows li[data-id]');
+  await settled(3); await open('/mail', '.mail-rows li[data-id]');
   step('저장하면 맞는 메일만 들어온다', (await texts('.mail-subject')).join() === '겨울 콜로퀴엄에 초대합니다,Re: 회의실,세미나 자료를 올렸습니다', (await texts('.mail-subject')).join());
-  step('메일함에서 읽은 것은 읽은 것으로 선다', (await page.$$eval('.mail-rows li', (els) => els.map((e) => e.classList.contains('unread')).join())) === 'true,true,false');
+  step('메일함에서 읽은 것은 읽은 것으로 선다', (await page.$$eval('.mail-rows li[data-id]', (els) => els.map((e) => e.classList.contains('unread')).join())) === 'true,true,false');
   await shot('list');
 
   // ── a message ──
-  await page.click('.mail-rows li:first-child a');
+  await page.click('.mail-rows li[data-id] a');
   await page.waitForSelector('.mail-paper');
   await page.waitForFunction(() => { const i = document.querySelector('.mail-paper').contentDocument?.images[0]; return i && i.complete && i.naturalWidth > 0; });
   await sleep(400);
@@ -76,7 +76,7 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   await page.click('.mail-bar button:has-text("글만")');
   step('글만으로도 본다', (await texts('.mail-text')).join().startsWith('겨울 콜로퀴엄에 초대합니다. 1월 5일') && !(await page.$('.mail-paper')));
   step('메일함에서 여는 길이 있다', (await page.getAttribute('.mail-bar > a', 'href')).startsWith('https://mail.google.com/mail/u/me@gmail.com/#search/rfc822msgid%3Am'), await page.getAttribute('.mail-bar > a', 'href'));
-  step('읽은 것은 목록에서도 읽은 것이 된다', (await page.$$eval('.mail-rows li', (els) => els.map((e) => e.classList.contains('unread')).join())) === 'false,true,false');
+  step('읽은 것은 목록에서도 읽은 것이 된다', (await page.$$eval('.mail-rows li[data-id]', (els) => els.map((e) => e.classList.contains('unread')).join())) === 'false,true,false');
   await page.keyboard.press('j'); await sleep(200); await page.keyboard.press('j');
   await page.waitForSelector('.mail-files');
   const files = await page.$$eval('.mail-files li', (els) => els.map((e) => [e.querySelector('a').download, e.querySelector('a').getAttribute('href'), e.querySelector('span').textContent]));
@@ -88,7 +88,7 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   step('Esc 로 닫는다', !(await page.$('.mail-one')) && new URL(page.url()).pathname === '/mail');
 
   // ── looked through ──
-  await page.fill('.mail-tools input', '3층'); await page.waitForFunction(() => document.querySelectorAll('.mail-rows li').length === 1);
+  await page.fill('.mail-tools input', '3층'); await page.waitForFunction(() => document.querySelectorAll('.mail-rows li[data-id]').length === 1);
   step('본문에서도 찾고, 찾는 말이 주소에 남는다', (await texts('.mail-subject')).join() === 'Re: 회의실' && new URL(page.url()).searchParams.get('q') === '3층');
   await open('/mail/rules', '.mail-rule-card');
   await page.click('button:has-text("받을 것 추가")');
@@ -100,12 +100,12 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   await page.click('.mail-do button:has-text("저장")'); await sleep(200);
   await settled(4); await open('/mail', '.mail-which button');
   step('받을 것이 여럿이면 까닭으로 가른다', (await texts('.mail-which button')).join() === '전체 4,세미나, 콜로퀴엄… 3,마감 1', (await texts('.mail-which button')).join());
-  await page.click('.mail-which button:has-text("마감")'); await page.waitForFunction(() => document.querySelectorAll('.mail-rows li').length === 1);
+  await page.click('.mail-which button:has-text("마감")'); await page.waitForFunction(() => document.querySelectorAll('.mail-rows li[data-id]').length === 1);
   step('하나를 고르면 그것으로 들어온 것만', (await texts('.mail-subject')).join() === '★ 과제 마감 안내', (await texts('.mail-subject')).join());
 
   // ── as it goes on ──
   await happens({ do: 'add', subject: '세미나 자리 바꿈', text: '4층으로 옮깁니다' }); await happens({ do: 'add', subject: '아무 상관 없는 것', text: '…' });
-  await settled(5); await open('/mail', '.mail-rows li');
+  await settled(5); await open('/mail', '.mail-rows li[data-id]');
   step('새로 온 메일도 맞는 것만', (await texts('.mail-subject'))[0] === '세미나 자리 바꿈' && (await texts('.mail-subject')).length === 5, (await texts('.mail-subject')).join());
   await happens({ do: 'password', password: 'changed-there' }); await sleep(200);
   for (let i = 0; i < 80 && !(await said('/boxes')).boxes[0].stopped; i++) await sleep(150);
@@ -133,9 +133,9 @@ run('mail', async ({ ctx, page, mock, step, sleep, open, texts, menuItems, pick,
   await mock.install(phone);
   const small = await phone.newPage(); watch(small);
   const wide = () => small.evaluate(() => document.documentElement.scrollWidth - innerWidth), over = {};
-  await small.goto(`${BASE}/mail`, { waitUntil: 'networkidle' }); await small.waitForSelector('.mail-rows li'); over.list = await wide();
+  await small.goto(`${BASE}/mail`, { waitUntil: 'networkidle' }); await small.waitForSelector('.mail-rows li[data-id]'); over.list = await wide();
   await on(small).shot('phone-list');
-  await small.tap('.mail-rows li:nth-child(2) a'); await small.waitForSelector('.mail-paper, .mail-text'); await sleep(500); over.one = await wide();
+  await small.tap('.mail-rows li:nth-child(2 of [data-id]) a'); await small.waitForSelector('.mail-paper, .mail-text'); await sleep(500); over.one = await wide();
   const alone = !(await small.isVisible('.mail-list')) && (await small.isVisible('.mail-back'));
   await on(small).shot('phone-one');
   await small.tap('.mail-back button'); await sleep(200);

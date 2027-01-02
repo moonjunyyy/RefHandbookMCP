@@ -8,7 +8,7 @@ import { flowProgress, flowView, presetItem, stateWord } from './flows';
 import { Key, providerName, roleName } from './grant';
 import { folderPage, pathHere, placesOf } from '/apps/site/shared/1/folder.js';
 import { here as intoView, keyRef, policyRef, presetRef, sandboxPathRef } from './lib/refs';
-import { roomNotes } from './sandbox';
+import { byDay, roomNotes } from './sandbox';
 
 const PHASE: Record<string, [string, string]> = {
   requested: [n_('승인 대기'), 'warn'], approved: [n_('시작 대기'), ''], running: [n_('실행 중'), 'ok'], done: [n_('완료'), 'ok'],
@@ -33,13 +33,13 @@ export async function runs(): Promise<void> {
         : empty(t('저장한 프리셋이 없습니다. 새로 만들어 실행하고, 이름을 적어 두면 여기서 바로 다시 씁니다.'))),
     section({ name: t('실행'), n: list.length }, list.length ? h('div', { class: 'table-wrap' }, h('table', null,
       h('thead', null, h('tr', null, [t('실행'), t('상태'), t('에이전트'), t('토큰'), t('요청'), t('시작'), ''].map(x => h('th', x ? null : { class: 'actions' }, x)))),
-      h('tbody', null, list.map(r => h('tr', null,
+      byDay(list.map(r => h('tr', null,
         h('td', { class: 'wrap' }, link(`/agents/runs/${r.id}`, r.title || r.id),
           r.preset && [' · ', link(`/agents/presets/${r.preset}`, h('span', { class: 'muted small' }, r.preset))]),
         h('td', null, phase(r.phase)), h('td', { class: 'num' }, String(r.agents)), h('td', { class: 'num' }, num(r.tokens)),
         h('td', null, r.requested_by === 'model' ? 'Claude' : t('나')), h('td', null, when(r.requested)),
         h('td', { class: 'actions' }, r.phase === 'requested' ? link(`/approvals/runs/${encodeURIComponent(r.id)}`, t('승인하기'))
-          : link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('다시')))))))) : empty(t('아직 실행이 없습니다.'))));
+          : link(`/agents/presets/new?from=${encodeURIComponent(r.id)}`, t('다시'))))), list.map(r => r.requested)))) : empty(t('아직 실행이 없습니다.'))));
 }
 
 /** What a usage cost, and the calls no price counted (each after ' · '); '' when neither. */

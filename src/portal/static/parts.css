@@ -976,7 +976,13 @@ button.font-choice[aria-pressed="true"] .font-name { font-weight: 700; }
    group title (.items-group), stays under what sticks above it (the header, a bar of the page's: --stuck) while its rows are read;
    a list longer than three screens has a rail at the window's edge, where a press or a drag goes to a date */
 .dated-head { position: sticky; top: var(--stuck, var(--head-h, 0px)); z-index: 3; grid-column: 1 / -1; margin: 0; padding: var(--s2) 0 var(--s1); list-style: none; background: var(--bg); }
-.dated-head > .items-group, .items-group.dated-head { margin: 0; }
+.dated-head > .items-group, .items-group.dated-head, .dated-head > td > .items-group { margin: 0; }
+/* in a list of rows, the head is no row: whatever a list's rows are drawn as (flex, padding, a rule between), its head is its own,
+   and the first row under it has no rule above it */
+:is(ul, ol) > li.dated-head { display: block; min-height: 0; padding: var(--s2) 0 var(--s1); border: 0; gap: 0; }
+:is(ul, ol) > li.dated-head + li { border-top: 0; }
+tr.dated-head { position: static; padding: 0; background: none; }  /* a table's: its one cell sticks (where the table is not in a box that scrolls) */
+tr.dated-head > td { position: sticky; top: var(--stuck, var(--head-h, 0px)); z-index: 3; padding: var(--s2) 0 var(--s1); background: var(--bg); border-bottom: 0; }
 .beside-list { --stuck: 0px; }  /* it scrolls by itself: its heads stay at its own top */
 .dated-rail { position: fixed; right: 0; top: calc(var(--head-h, 0px) + var(--s3)); bottom: var(--s3); z-index: 6; width: 2.75rem; touch-action: none; cursor: ns-resize; user-select: none; -webkit-user-select: none; }
 .dated-rail[hidden] { display: none; }

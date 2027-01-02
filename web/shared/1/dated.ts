@@ -7,8 +7,9 @@
 import { dayWord, groupHead, h, locale } from '/auth/static/site.js';
 import { t } from './i18n';
 
-/** A row of the list and when it is of (seconds; null: of no known time). */
-export interface Row { el: HTMLElement; at: number | null }
+/** A row of the list and when it is of (seconds; null: of no known time); `label`: a group of its own it stands in, not by
+ * its day (a pinned one). */
+export interface Row { el: HTMLElement; at: number | null; label?: string }
 /** Where a day begins among all of a list fetched by pieces: the time of its first row and that row's place. */
 export interface Span { at: number | null; first: number }
 export interface Dated {
@@ -62,17 +63,19 @@ export function dated(list: HTMLElement, rows: Row[], o: Dated = {}): void {
   const unit = unitOf(rows, o);
   const heads: Rail['heads'] = [];
   let was: string | null = null;
+  const columns = list.closest('table')?.querySelector('thead tr')?.children.length ?? 1;
   rows.forEach((r, i) => {
-    const key = cut(keyOf(r.at, o.zone), unit);
+    const key = r.label !== undefined ? `=${r.label}` : cut(keyOf(r.at, o.zone), unit);
     if (key === was) return;
     was = key;
-    const name = groupHead(named(key, unit, o.zone));  // the look of every group's title (a to-do's day, a widget's group)
-    const head = list.tagName === 'UL' || list.tagName === 'OL' ? h('li', { class: 'dated-head' }, name) : name;
+    const name = groupHead(r.label ?? named(key, unit, o.zone));  // the look of every group's title (a to-do's day, a widget's group)
+    const head = list.tagName === 'UL' || list.tagName === 'OL' ? h('li', { class: 'dated-head' }, name)
+      : list.tagName === 'TBODY' ? h('tr', { class: 'dated-head' }, h('td', { colSpan: columns }, name)) : name;
     head.classList.add('dated-head');
     head.setAttribute('role', 'heading');
     head.setAttribute('aria-level', '3');
     r.el.before(head);
-    heads.push({ el: head, key, first: i });
+    if (r.label === undefined) heads.push({ el: head, key, first: i });
   });
   list.classList.add('dated');
   rail(list, rows, o, unit, heads);
@@ -109,7 +112,8 @@ function rail(list: HTMLElement, rows: Row[], o: Dated, unit: Unit, heads: Rail[
   let frames = 0;
   const stand = (): void => {  // a list drawn before its page is put up: the rail goes beside it once it is there
     if (!list.isConnected) { if (frames++ < 120) requestAnimationFrame(stand); return; }
-    if (!rl.el.isConnected) list.after(rl.el);
+    if (!rl.el.isConnected) (list.closest('table') ?? list).after(rl.el);
+    if (byWindow(list)) list.style.removeProperty('--stuck'); else list.style.setProperty('--stuck', '0px');  // its own box's top
     place(list, rl);
   };
   stand();

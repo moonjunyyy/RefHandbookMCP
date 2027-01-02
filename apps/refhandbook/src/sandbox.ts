@@ -9,6 +9,7 @@ import { lastWord } from '/apps/site/shared/1/time.js';
 import { ticks } from '/apps/site/shared/1/picks.js';
 import { gauge } from '/apps/site/shared/1/room.js';
 import { n_, t } from './i18n';
+import { dated } from '/apps/site/shared/1/dated.js';
 import { fields, historyHref, HOST, recordHref, recordMenu, STATE, stateTag, unitRef, usedBy, written } from './lib/records';
 import { here, jobRef, policyRef } from './lib/refs';
 
@@ -298,14 +299,14 @@ export async function jobs(): Promise<void> {
   replace(main(), pageHead(t('작업'), undefined, VIEWS()), disk(held),
     section({ name: t('마지막 작업'), n: all.length }, all.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'jobs' },
       h('thead', null, h('tr', null, [t('한 일'), t('상태'), t('시작'), t('걸린 시간'), t('종료 코드'), t('컨테이너')].map(x => h('th', null, x)))),
-      h('tbody', null, all.map(j => {
+      byDay(all.map(j => {
         const args = j.args.join(' ');
         return h('tr', null,
           h('td', { class: 'wrap' }, jobRef(j.id, h('b', { class: j.command ? 'command' : '' }, h('span', { class: 'clip' }, ran(j).slice(0, 200)))), args && h('div', { class: 'small muted' }, h('span', { class: 'clip' }, args.slice(0, 300)))),
           h('td', null, stateTag(JOB, j.state), j.verdict && tag(j.verdict.passed ? t('통과') : t('불통과'), j.verdict.passed ? 'ok' : 'bad')),
           h('td', { class: 'small' }, when(j.started ?? j.submitted)), h('td', { class: 'num small' }, took(j)), h('td', { class: 'num' }, j.exit === null || j.exit === undefined ? '' : String(j.exit)),
           h('td', null, j.container ? policyRef(j.container) : ''));
-      })))) : empty(t('아직 실행한 작업이 없습니다.'))));
+      }), all.map(j => j.started ?? j.submitted)))) : empty(t('아직 실행한 작업이 없습니다.'))));
 }
 
 /** A job in full: what it ran, in what, how it ended and what it said; drawn again while it runs. */
@@ -339,4 +340,11 @@ export async function job(id: string): Promise<void> {
     !live && !j.stdout && !j.stderr && section('', empty(t('남긴 출력이 없습니다.'))));
   const at = location.pathname;
   if (live) poll = window.setTimeout(() => { if (location.pathname === at) void job(id); }, 3000);
+}
+
+/** A table's body by the day of each row (site-frame U121, R38). */
+export function byDay(rows: HTMLElement[], ats: (number | null)[]): HTMLElement {
+  const body = h('tbody', null, rows);
+  dated(body, rows.map((el, i) => ({ el, at: ats[i] ?? null })));
+  return body;
 }

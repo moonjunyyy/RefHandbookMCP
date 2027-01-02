@@ -1,7 +1,7 @@
 // How a time, a size and a number are written, in one place for every page (docs/frame.md §1.7 R25). There were nine ways of
 // writing a time: a list of files in twenty-four hours, a run in 오전 · 오후 with a nought before the month, the sign-in's pages as
 // 2026-12-30 02:02. A record or a list says a time in figures, `when`; a heading or a sentence says its day in words
-// (12월 30일 수요일), which is its own toLocaleDateString.
+// (12월 30일 수요일), by `dayWord`.
 
 import { locale, t } from './i18n';
 
@@ -12,8 +12,9 @@ const dayOf = (d: Date, zone?: string, always = false): Intl.DateTimeFormatOptio
 };
 
 /** A day ('YYYY-MM-DD') as it is said from `today` (its key on the same clock): 오늘 · 내일 · 어제, a day of the coming week by
- * its name, else the day in words, with its year only when it is not today's. The one way a day is named over a group of
- * rows (a to-do's day, the heads of a list by date: web/shared/1/dated.ts) and in a sentence about when. */
+ * its name, else the day in words as R25 has it (12월 30일 수요일, the year only when it is not today's). The one way a day is
+ * named over a group of rows (a to-do's day, the calendar's list, the heads of a list by date: web/shared/1/dated.ts) and
+ * in a sentence about when. */
 export function dayWord(day: string, today: string): string {
   const at = (s: string): Date => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const d = at(day), n = Math.round((d.getTime() - at(today).getTime()) / 864e5);
@@ -21,7 +22,7 @@ export function dayWord(day: string, today: string): string {
   if (n === 1) return t('내일');
   if (n === -1) return t('어제');
   if (n > 1 && n < 7) return d.toLocaleDateString(locale(), { weekday: 'long' });
-  return d.toLocaleDateString(locale(), { ...(d.getFullYear() === at(today).getFullYear() ? {} : { year: 'numeric' }), month: 'long', day: 'numeric' });
+  return d.toLocaleDateString(locale(), { ...(d.getFullYear() === at(today).getFullYear() ? {} : { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'long' });
 }
 
 /** A moment: `12. 3. 03:10`, with its year when that is not this one. `zone`: the clock it is read on (a camera's own). */

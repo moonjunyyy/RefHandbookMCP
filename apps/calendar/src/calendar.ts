@@ -22,7 +22,7 @@
 // mouse its menu asks when (docs/todo.md). A day's own to-dos show in its all-day row and its count in the month's cell. What
 // an event is linked to is on its card.
 
-import { act, button, choice, count, dayKey, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, locale, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, sectionHead, title, when } from '/auth/static/site.js';
+import { act, button, choice, count, dayKey, dayWord, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, locale, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, sectionHead, title, when } from '/auth/static/site.js';
 import type { Json, MenuSection, Parts } from '/auth/static/site.js';
 import { t } from './i18n';
 import { addDays, cal, daysOf, fromServer, hm, midnight, minutesOf, monday, stands, toUtc } from './lib/time';
@@ -815,7 +815,7 @@ export async function calendar(): Promise<void> {
     const groups = [...Array(listDays)].map((_, i) => addDays(start, i)).filter(d => days[dayKey(d)]?.length).map(d => {
       const k = dayKey(d);
       return h('section', { class: `cal-list-day${k === today ? ' today' : ''}`, 'data-day': k },
-        groupHead(button(d.toLocaleDateString(locale(), { month: 'long', day: 'numeric', weekday: 'short' }), () => show('day', k), 'link'), k === today ? t('오늘') : undefined),
+        stuck(groupHead(button(dayWord(k, today), () => show('day', k), 'link'))),  // the frame's name of a day; it stays while its events are read (R38)
         h('div', { class: 'day-list' }, days[k].slice().sort(byTime).map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))));
     });
     const more = listDays < LIST_MAX ? [h('p', { class: 'actions' }, button(t('더 보기'), () => { listDays = Math.min(LIST_MAX, listDays + LIST_DAYS); void refresh(); }, 'secondary'))] : [];
@@ -908,4 +908,10 @@ export async function calendar(): Promise<void> {
   await refresh();
   const at = asked && place.querySelector<HTMLElement>(`[data-event="${CSS.escape(asked.id)}"]`);
   if (at) { at.scrollIntoView({ block: 'nearest' }); peekEvent(asked, at); }
+}
+
+/** A day's head that stays under the header while its day is read, as the heads of a list by date (docs/frame.md R38). */
+function stuck(head: HTMLElement): HTMLElement {
+  head.classList.add('dated-head');
+  return head;
 }

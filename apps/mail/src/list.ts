@@ -5,6 +5,7 @@ import { brief, button, choice, empty, flash, frame, h, keys, link, main, messag
 import type { AppContext, Child } from '/auth/static/site.js';
 import { connect } from './connect';
 import { t } from './i18n';
+import { dated } from '/apps/site/shared/1/dated.js';
 import { follow, mail, n, who } from './lib';
 import type { Box, Boxes, Listed, Short } from './lib';
 import { read } from './read';
@@ -43,7 +44,9 @@ export async function list(id: string, ctx: AppContext): Promise<void> {
   function draw(): void {
     replace(which, d.rules.length > 1 && choice([['', [t('전체'), ' ', h('span', { class: 'badge' }, n(d.all))]], ...d.rules.map((r): [string, Child] => [r.id, [r.name, ' ', h('span', { class: 'badge' }, n(r.n))]])], rule, v => { rule = v; void again(); }, { 'aria-label': t('받은 까닭'), 'data-row': 'mail-rules' }),
       d.boxes.length > 1 && h('select', { 'aria-label': t('메일함'), onchange: (ev: Event) => { box = (ev.target as HTMLSelectElement).value; void again(); } }, h('option', { value: '' }, t('모든 메일함')), d.boxes.map(b => h('option', { value: b.id, selected: b.id === box }, b.address))));
-    replace(rows, all.map(row));
+    const els = all.map(row);
+    replace(rows, els);
+    dated(rows, els.map((el, i) => ({ el, at: all[i].at })));  // by their day (site-frame U121, R38)
     replace(foot, !all.length ? h('span', { class: 'empty muted' }, q || rule || box ? t('찾는 메일이 없습니다.') : there.boxes.some(b => b.reading) ? t('메일함을 훑고 있습니다. 맞는 메일이 나오는 대로 섭니다.') : t('아직 맞는 메일이 없습니다.')) : d.more && button(t('더 보기'), more, 'secondary'));
   }
   function state(): void {

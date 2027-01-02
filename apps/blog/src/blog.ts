@@ -6,6 +6,7 @@ import type { Child, Json, LookPrefs, MenuItem } from '/auth/static/site.js';
 import { askBlock, until } from './block';
 import type { Block, Blocks } from './block';
 import { n_, t } from './i18n';
+import { dated } from '/apps/site/shared/1/dated.js';
 
 export const blog = api('/blog/api/v1');
 
@@ -55,6 +56,12 @@ async function judged(p: { id: string; title: string }): Promise<void> {
 
 export async function postsPage(): Promise<void> {
   const d = await blog.get('/posts') as Mine, mine = d.blog;
+  /** A list of posts by the day each was last changed (site-frame U121, R38). */
+  const byDay = (els: HTMLElement[], times: { at: number; label?: string }[]): HTMLElement => {
+    const ul = h('ul', { class: 'blog-mine' }, els);
+    dated(ul, els.map((el, i) => ({ el, ...times[i] })));
+    return ul;
+  };
   const written = (p: Json, more: MenuItem[] = []): HTMLElement => row(p, link(`/blog/${p.id}`, p.title), [state(p), p.id === mine?.pin && [' ', tag(t('고정'))]],
     [{ label: t('편집'), run: () => go(`/blog/${p.id}`) }, ...more, ...deeds(p, d.address, again, mine?.pin)], ago(p.updated * 1000));
   const take = async (all: Json[]): Promise<void> => {
@@ -76,7 +83,7 @@ export async function postsPage(): Promise<void> {
       ...(p.title ? [{ label: t('읽어 보기'), run: () => judged(p) }] : []),
       { label: t('풀기'), detail: t('쓴 사람이 마지막으로 올린 대로 다시 읽힙니다.'), run: async () => { await blog.del(`/posts/${p.id}/block`); again(); } }],
       p.author, ' · ', until(p.blocked), p.blocked.by && [' · ', t('막은 사람: {who}', { who: p.blocked.by })], p.blocked.answer && [' · ', t('남긴 답: {text}', { text: p.blocked.answer })])))) : null;
-  const own = (mine || d.posts.length > 0) && section({ name: t('내 글'), n: d.posts.length, tools: mine && button(t('새 글…'), create, 'secondary') }, d.posts.length ? h('ul', { class: 'blog-mine' }, d.posts.map(p => written(p))) : empty(t('아직 글이 없습니다.')));
+  const own = (mine || d.posts.length > 0) && section({ name: t('내 글'), n: d.posts.length, tools: mine && button(t('새 글…'), create, 'secondary') }, d.posts.length ? byDay(d.posts.map(p => written(p)), d.posts.map(p => ({ at: p.updated, label: p.id === mine?.pin ? t('고정') : undefined }))) : empty(t('아직 글이 없습니다.')));
   replace(main(), pageHead(mine?.title ?? t('블로그'), undefined, undefined, mine ? { tools: link('/blog/look', t('블로그 꾸미기')), says: outside(at(d.address, mine.href), name(d.address, mine.href)) } : {}),
     !d.posts.length && loose, own, d.posts.length > 0 && loose,  // the posts there are stand first, whoever's they are
     !mine && makeBlog(d, take), held, others);

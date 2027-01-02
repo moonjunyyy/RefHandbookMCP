@@ -100,13 +100,13 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   // ── a blog of one's own ──
   mock.addCard({ id: 'blog', title: '블로그', description: '누구나 읽는 내 블로그', about: '', tags: ['글쓰기', '자료'], code: '', icon: '🖋️', href: '/blog', optional: true, default: true, links: [{ label: '블로그', href: '/blog' }], widgets: [] });
   await open('/blog', '.blog-make');
-  step('블로그가 없어도 올라가 있는 글이 맨 위에 보이고, 만드는 자리는 그 아래다', !(await page.$('.page-head .head-tools')) && (await page.$$('main > section:first-of-type .blog-mine li')).length === 3
+  step('블로그가 없어도 올라가 있는 글이 맨 위에 보이고, 만드는 자리는 그 아래다', !(await page.$('.page-head .head-tools')) && (await page.$$('main > section:first-of-type .blog-mine li:not(.dated-head)')).length === 3
     && (await page.textContent('.blog-at')).includes('blog.m00nny.kr/@') && await page.evaluate(() => document.querySelector('.blog-mine').getBoundingClientRect().bottom < document.querySelector('.blog-make').getBoundingClientRect().top));
   await shot('make');
   await page.fill('.blog-make input[name=title]', '펜과 종이'); await page.fill('.blog-make input[name=name]', 'pen'); await page.fill('.blog-make textarea', '적어 두는 곳');
   await page.click('.blog-make button[type=submit]');
   await page.waitForSelector('.page-head .head-tools');
-  await page.waitForFunction(() => document.querySelectorAll('.blog-mine li').length === 3 && document.querySelectorAll('main section').length === 1);
+  await page.waitForFunction(() => document.querySelectorAll('.blog-mine li:not(.dated-head)').length === 3 && document.querySelectorAll('main section').length === 1);
   step('만들면 그 이름의 목록이 되고, 위의 글이 함께 들어온다', (await page.textContent('.page-head h1')) === '펜과 종이' && (await page.getAttribute('.page-head .meta a', 'href')) === `${host.ORIGIN}/@pen` && (await page.$$eval('.blog-mine .tag', (all) => all.map((x) => x.textContent))).every((x) => x === '공개'));
   await at(r, '/conjugate-planes');
   step('밖의 전 주소는 새 자리로 이어진다', new URL(r.url()).pathname === '/@pen/conjugate-planes' && (await r.textContent('.blog-post .whose')) === '펜과 종이', r.url());
@@ -271,7 +271,7 @@ run('blog', async ({ browser, page, step, open, sleep, pick, BASE, provoke, mock
   await pick('지우기…');
   await page.click('dialog button:has-text("지우기")');
   await page.waitForSelector('.blog-mine');
-  step('지우면 목록으로 돌아온다', (await page.$$('.blog-mine li')).length === 3 && new URL(page.url()).pathname === '/blog');
+  step('지우면 목록으로 돌아온다', (await page.$$('.blog-mine li:not(.dated-head)')).length === 3 && new URL(page.url()).pathname === '/blog');
   step('밖의 페이지에 오류가 없다', wrong.length === 0, wrong.join(' | ').slice(0, 400));
   host.stop();
 });

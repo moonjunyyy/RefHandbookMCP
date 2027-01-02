@@ -11,6 +11,7 @@
 import { account, act, ago, api, button, choice, dialog, empty, flash, fold, folds, go, h, help, href, link, main, message, meta, pageHead, parts, person, replace, report, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from './i18n';
+import { dated } from '/apps/site/shared/1/dated.js';
 import { reports } from './reports';
 import type { Line } from './reports';
 import { writing } from './lib/writing';
@@ -72,7 +73,13 @@ export async function boardPage(): Promise<void> {
   /** A line of the board: the frame's; which one is open is in the address. */
   const line: Line = ({ id, within, ...one }, attrs) => fold({ ...one, hint: hit(sought(), one.title, within), open: opened === id,
     toggled: on => { if (on) opened = id; else if (opened === id) opened = ''; remember(); } }, attrs);
-  const list = (lines: HTMLElement[]): HTMLElement => folds(lines, view === ALL ? FEW : undefined);
+  /** The lines of a list; where it is the one shown (not a few in the overview), by the day each was last changed, the pinned
+   * ones apart (site-frame U121, R38). */
+  const list = (lines: HTMLElement[], times?: { at: number; label?: string }[]): HTMLElement => {
+    const el = folds(lines, view === ALL ? FEW : undefined);
+    if (view !== ALL && times) dated(el, lines.map((x, i) => ({ el: x, ...times[i] })));
+    return el;
+  };
 
   const project = (p: Json): HTMLElement => line({ id: `p:${p.cn}`, title: p.title, within: p.description ?? '', aside: t('구성원 {n}명', { n: p.members.length }),
     marks: [!p.listed && tag(t('숨김')), p.requested && tag(t('신청 중'), 'warn')], body: () => lent!.about(p) }, { 'data-project': p.cn });
@@ -87,10 +94,10 @@ export async function boardPage(): Promise<void> {
     const narrowed = !!search.value.trim();
     replace(body,
       showing(NOTICES) && (notices.length || view === NOTICES) && section({ name: t('공지'), n: notices.length },
-        notices.length ? list(notices.map(n => noticeLine(n, d, line, reload)))
+        notices.length ? list(notices.map(n => noticeLine(n, d, line, reload)), notices.map(n => ({ at: n.updated, label: n.pinned ? t('고정') : undefined })))
           : empty(narrowed ? t('찾는 공지가 없습니다.') : t('공지가 없습니다.'))),
       (view === ALL || d.kinds.includes(view)) && section({ name: view === ALL ? t('공유') : kindName(view), n: shares.length },
-        shares.length ? list(shares.map(s => shareLine(s, d, line, reload)))
+        shares.length ? list(shares.map(s => shareLine(s, d, line, reload)), shares.map(s => ({ at: s.updated })))
           : empty(narrowed ? t('찾는 공유가 없습니다.') : t('아직 공유된 것이 없습니다. 내 프리셋이나 기능 단위를 공유해 보세요.'))),
       lent && showing(PROJECTS) && (view === PROJECTS || !Array.isArray(open) || open.length > 0) && section({ name: t('들어갈 수 있는 프로젝트'), n: Array.isArray(open) ? open.length : undefined },
         !Array.isArray(open) ? empty(message(open))

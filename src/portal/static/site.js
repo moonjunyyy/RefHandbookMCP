@@ -1746,7 +1746,7 @@ function dayWord(day2, today2) {
   if (n === 1) return t("내일");
   if (n === -1) return t("어제");
   if (n > 1 && n < 7) return d.toLocaleDateString(locale(), { weekday: "long" });
-  return d.toLocaleDateString(locale(), { ...d.getFullYear() === at(today2).getFullYear() ? {} : { year: "numeric" }, month: "long", day: "numeric" });
+  return d.toLocaleDateString(locale(), { ...d.getFullYear() === at(today2).getFullYear() ? {} : { year: "numeric" }, month: "long", day: "numeric", weekday: "long" });
 }
 const moment = (d, zone) => d.toLocaleString(locale(), { ...dayOf(d, zone), ...CLOCK });
 const day = (d) => d.toLocaleDateString(locale(), dayOf(d));
