@@ -1857,13 +1857,87 @@ def test_each_provider_is_sent_the_sampling_asked_and_leaves_out_what_its_model_
                                             for k in ("temperature", "top_p") if k in b), None))
     asyncio.run(o.step(http, "", "o-x", "sys", [], o.user("hi"), both))
     assert [("temperature" in b, "top_p" in b) for b in bodies] == [(True, True), (False, True), (False, False)]
-    assert o.no_sampling["o-x"] == {"temperature", "top_p"}
+    assert o.left_out["o-x"] == {"temperature", "top_p"}
     # a 400 about something else is not read as one of these
     g = P.Gemini()
     http, bodies = model(g, lambda b: "Request contains an invalid argument." if len(bodies) == 1 else None)
     with pytest.raises(Exception):
         asyncio.run(g.step(http, "", "gemini-x", "sys", [], g.user("hi"), both))
-    assert g.no_sampling == {}
+    assert g.left_out == {}
+
+
+def test_a_field_a_model_refuses_is_left_out_by_one_rule_the_least_of_them_first():
+    """agent-providers U14 · local-inference U63: every field a request carries that a model may refuse is in one table
+    (Adapter.fields); a 400 naming one leaves it out (or takes its other name, or the next level) for that model, and of
+    two it names the lower rank yields. An image model (Nano Banana) refuses maxOutputTokens and function calling: it is
+    asked without them, answers in text with its pictures, and says it takes no tools."""
+    import copy
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    def model(adapter, refuse, ok=None):
+        bodies = []
+
+        class Http:
+            async def post(self, url, json, headers):  # noqa: A002 — the request body
+                bodies.append(copy.deepcopy(json))
+                said = refuse(json)
+                if said:
+                    return Response(400, {}, jsonlib.dumps({"error": {"message": said}}).encode())
+                return Response(200, {}, jsonlib.dumps(ok or _ok(adapter)).encode())
+        return Http(), bodies
+
+    tools = [P.ToolSpec("reply", "the answer", {"type": "object", "properties": {"text": {"type": "string"}}})]
+    # Gemini's image model
+    g = P.Gemini()
+    answer = {"candidates": [{"content": {"role": "model", "parts": [
+        {"text": "드렸어요", "thoughtSignature": "sig"}, {"inlineData": {"mimeType": "image/png", "data": "iVBO"}},
+        {"inlineData": {"mimeType": "image/png", "data": "ZHJhZnQ="}, "thought": True}]}, "finishReason": "STOP"}]}
+
+    def image_model(b):
+        if "maxOutputTokens" in (b.get("generationConfig") or {}):
+            return "max_output_tokens is not supported for this model."
+        if "tools" in b:
+            return "Function calling is not enabled for models/gemini-3.1-flash-image"
+        return None
+
+    http, bodies = model(g, image_model, answer)
+    step = asyncio.run(g.step(http, "", "gemini-3.1-flash-image", "sys", tools, g.user("노을"), P.Options(max_output=4000)))
+    assert len(bodies) == 3 and "tools" not in bodies[2] and "maxOutputTokens" not in (bodies[2].get("generationConfig") or {})
+    assert step.text == "드렸어요" and [p.data for p in step.pictures] == ["iVBO"] and step.no_tools and not step.calls
+    assert step.native[0]["parts"][0]["thoughtSignature"] == "sig"  # its turn goes back as it came
+    assert g.left_out["gemini-3.1-flash-image"] == {"max_output", "tools"}
+    asyncio.run(g.step(http, "", "gemini-3.1-flash-image", "sys", tools, g.user("또"), P.Options(max_output=4000)))
+    assert len(bodies) == 4  # learned: asked right the first time
+    asyncio.run(g.step(http, "", "gemini-x", "sys", tools, g.user("hi"), P.Options(max_output=4000)))
+    assert "tools" in bodies[4]  # another model of the same key is asked as before
+    # OpenAI-compatible: max_tokens → max_completion_tokens → left out; a server with no tool calls; no empty tools
+    c = P.OpenAIChat()
+
+    def server(b):
+        if "max_tokens" in b:
+            return "Unsupported parameter: 'max_tokens'. Use 'max_completion_tokens' instead."
+        if "max_completion_tokens" in b:
+            return "max_completion_tokens: not supported by this server"
+        if "tools" in b:
+            return '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+        return None
+
+    http, bodies = model(c, server)
+    step = asyncio.run(c.step(http, "", "m", "sys", tools, c.user("hi"), P.Options()))
+    assert [sorted(k for k in b if k in ("max_tokens", "max_completion_tokens", "tools")) for b in bodies] == [
+        ["max_tokens", "tools"], ["max_completion_tokens", "tools"], ["tools"], []]
+    assert step.no_tools and c.left_out["m"] == {"max_output:alias", "max_output", "tools"}
+    http, bodies = model(c, lambda b: None)
+    asyncio.run(c.step(http, "", "n", "sys", [], c.user("hi"), P.Options()))
+    assert "tools" not in bodies[0]
+    # one refusal naming two fields: the lower rank yields (Claude: thinking with a temperature other than 1)
+    a = P.Anthropic()
+    http, bodies = model(a, lambda b: "`temperature` may only be set to 1 when thinking is enabled"
+                         if "thinking" in b and b.get("temperature", 1) != 1 else None)
+    asyncio.run(a.step(http, "", "claude-x", "sys", tools, a.user("hi"), P.Options(temperature=0.5, think=True)))
+    assert "thinking" in bodies[1] and "temperature" not in bodies[1] and a.left_out["claude-x"] == {"temperature"}
 
 
 def test_a_helpers_model_is_the_users_to_choose_and_a_plain_block_works_alone(tmp_path, ks):
