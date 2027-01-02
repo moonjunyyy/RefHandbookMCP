@@ -126,7 +126,7 @@ FORM = stores.Form("calendar", (
         todo.SHARED)),
     stores.Step("0.15.0", "a to-do's day, time, note and repeat; lists over CalDAV; what goes with what", todo.APP),
     stores.Step("0.36.0", "when a to-do was begun, and the days it had before", todo.PLANS),
-    stores.Step("0.43.0", "an event's alarms", (stores.Columns("events", (("extra", "TEXT NOT NULL DEFAULT ''"),)),))))  # iCalendar lines (portal/alarms.py)
+    stores.Step("0.44.0", "an event's alarms", (stores.Columns("events", (("extra", "TEXT NOT NULL DEFAULT ''"),)),))))  # iCalendar lines (portal/alarms.py)
 MAX_DEVICES = 20  # of one person
 
 
