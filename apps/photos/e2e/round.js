@@ -106,11 +106,11 @@ run('round', async ({ page, step, sleep, open, texts, menuItems, pick, shot }) =
   // ── a photo and a page of a book are seen in one window ──
   await open(`/photos/${books}?folder=${encodeURIComponent('만화/모험/1권')}`, '.shot img[src]');
   await page.keyboard.press('Escape');
-  await page.hover('.shot:nth-child(3)');
-  await page.click('.shot:nth-child(3) .shot-pick');
+  await page.hover('.shot:nth-child(3 of .shot)');
+  await page.click('.shot:nth-child(3 of .shot) .shot-pick');
   step('책의 쪽도 사진처럼 고른다', /1장 고름/.test((await texts('.shots-bar'))[0]), (await texts('.shots-bar'))[0]);
   await page.keyboard.press('Escape');
-  await page.click('.shot:nth-child(3) .shot-open');
+  await page.click('.shot:nth-child(3 of .shot) .shot-open');
   await page.waitForSelector('dialog.reader .leaf img');
   const book = await page.$$eval('dialog.reader .whole-head .whole-act', (e) => e.map((x) => x.getAttribute('aria-label')));
   step('책의 머리에는 보는 방법만 더 있다', book.join() === '보기 다듬기,보는 방법,파일에서 보기,내려받기,전체 화면 (F),닫기', book.join());

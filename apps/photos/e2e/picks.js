@@ -9,8 +9,8 @@ run('picks', async ({ page, step, sleep, open, texts, pick, shot, provoke }) => 
   const until = async (is) => { for (let i = 0; i < 100; i++) { if (await is()) return true; await sleep(100); } return false; };
   const put = async () => (await api('GET', '')).put, chosen = () => page.$eval('.sort-piles [aria-pressed=true], .sort-piles [aria-selected=true], .sort-piles [aria-checked=true]', (e) => e.textContent.trim());
   const menu = async () => (await page.$$eval('.menu', (e) => e.map((x) => x.innerText.replace(/\s*\n\s*/g, ' | ')))).join();
-  const jeju = '.sort-group[data-kind="folder"][data-folder="20240501_제주"]', mark = async (k, of = jeju) => { await page.hover(`${of} .shot:nth-child(${k})`); await page.click(`${of} .shot:nth-child(${k}) .shot-pick`); };
-  const right = (k, of = jeju) => page.click(`${of} .shot:nth-child(${k}) .shot-open`, { button: 'right' });
+  const jeju = '.sort-group[data-kind="folder"][data-folder="20240501_제주"]', mark = async (k, of = jeju) => { await page.hover(`${of} .shot:nth-child(${k} of .shot)`); await page.click(`${of} .shot:nth-child(${k} of .shot) .shot-pick`); };
+  const right = (k, of = jeju) => page.click(`${of} .shot:nth-child(${k} of .shot) .shot-open`, { button: 'right' });
 
   // ── all stand picked, and the person has not picked yet ──
   await open(`${at}/sort`, `${jeju} .shot img[src]`);
@@ -35,7 +35,7 @@ run('picks', async ({ page, step, sleep, open, texts, pick, shot, provoke }) => 
   await page.waitForFunction(([s, n]) => document.querySelectorAll(`${s} .shot`).length === n, [jeju, all - 2]);
 
   // ── a pick drawn over, and the menu on it ──
-  const mid = async (k) => { const r = await page.locator(`${jeju} .shot:nth-child(${k}) .shot-open`).boundingBox(); return [r.x + r.width / 2, r.y + r.height * .6]; };
+  const mid = async (k) => { const r = await page.locator(`${jeju} .shot:nth-child(${k} of .shot) .shot-open`).boundingBox(); return [r.x + r.width / 2, r.y + r.height * .6]; };
   const a = await mid(1), b = await mid(2);
   await page.mouse.move(...a); await page.mouse.down(); await page.mouse.move(a[0] + 9, a[1] + 4, { steps: 2 }); await page.mouse.move(...b, { steps: 6 }); await page.mouse.up(); await sleep(80);
   await right(2);
@@ -57,7 +57,7 @@ run('picks', async ({ page, step, sleep, open, texts, pick, shot, provoke }) => 
   await page.waitForSelector('dialog .folder-picker input');
   await page.fill('dialog .folder-picker input', '제주 다른 곳');
   await page.click('dialog button[type=submit]');
-  await page.waitForSelector('.sort-group[data-kind="put"][data-folder="제주 다른 곳"] .shot:nth-child(2)');
+  await page.waitForSelector('.sort-group[data-kind="put"][data-folder="제주 다른 곳"] .shot:nth-child(2 of .shot)');
   step('간 곳이 그 자리에서 바뀌어 보인다', !(await page.$(two)) && (await put()) === 4);
 
   // ── brought to the disk: the page, the tab and the address are one pile ──

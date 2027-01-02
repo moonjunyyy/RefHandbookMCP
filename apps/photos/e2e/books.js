@@ -32,10 +32,10 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
   await page.waitForFunction(() => document.querySelectorAll('.cover').length === 4);
   await page.click('.cover a:has-text("1권")');
   await page.waitForFunction(() => document.querySelectorAll('.shot').length === 12);
-  step('쪽은 이름 순서로, 번호와 함께: 9 다음이 10', (await texts(page, '.shot-no')).join() === '1,2,3,4,5,6,7,8,9,10,11,12' && (await page.$eval('.shot:nth-child(10) .shot-open', (e) => e.title)).startsWith('10.jpg'));
+  step('쪽은 이름 순서로, 번호와 함께: 9 다음이 10', (await texts(page, '.shot-no')).join() === '1,2,3,4,5,6,7,8,9,10,11,12' && (await page.$eval('.shot:nth-child(10 of .shot) .shot-open', (e) => e.title)).startsWith('10.jpg'));
 
   // ── reading ──
-  await page.click('.shot:nth-child(4) .shot-open');
+  await page.click('.shot:nth-child(4 of .shot) .shot-open');
   await page.waitForSelector('dialog.reader');
   await drawn();
   const two = await lying();
@@ -137,9 +137,9 @@ run('books', async ({ ctx, page, step, sleep, open, shot, BASE, watch }) => {
   await page.click('.cover a:has-text("1권")');
   await page.waitForFunction(() => document.querySelectorAll('.shot').length === 11 && document.querySelector('.shot img[src]'));
   await page.click('.shots-bar button.more');
-  step('zip 안의 쪽도 이름 차례로, 길에는 확장자 없이; 책인지는 묻지 않는다', (await page.$eval('.shot:nth-child(10) .shot-open', (e) => e.title)).startsWith('10.jpg') && (await texts(page, '.crumbs a')).join('/') === '책장/묶음/탐험/1권' && !(await page.$('[role=menu] >> text=만화·스캔한 책 폴더')));
+  step('zip 안의 쪽도 이름 차례로, 길에는 확장자 없이; 책인지는 묻지 않는다', (await page.$eval('.shot:nth-child(10 of .shot) .shot-open', (e) => e.title)).startsWith('10.jpg') && (await texts(page, '.crumbs a')).join('/') === '책장/묶음/탐험/1권' && !(await page.$('[role=menu] >> text=만화·스캔한 책 폴더')));
   await page.keyboard.press('Escape');
-  await page.click('.shot:nth-child(4) .shot-open');
+  await page.click('.shot:nth-child(4 of .shot) .shot-open');
   await page.waitForSelector('dialog.reader');
   await drawn();
   const from4 = await nos();

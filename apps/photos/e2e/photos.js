@@ -70,7 +70,7 @@ run('photos', async ({ ctx, page, step, sleep, open, BASE, watch }) => {
   const groups = await page.$$eval('.sort-group', (all) => all.map((x) => x.dataset.folder));
   step('기다리는 사진이 갈 폴더끼리 모인다', groups.includes('20240501_제주') && groups.includes('20240712_지리산') && groups.includes('20240406_벚꽃'), groups.join(' · '));
   const jeju = '.sort-group[data-folder="20240501_제주"]';
-  await page.click(`${jeju} .shot:nth-child(2) button.more`);
+  await page.click(`${jeju} .shot:nth-child(2 of .shot) button.more`);
   step('사진마다 다른 후보와 까닭', (await page.$$('.menu .menu-item')).length >= 3 && /모습|찍은 때/.test((await texts(page, '.menu'))[0]), (await texts(page, '.menu'))[0].slice(0, 80));
   await page.keyboard.press('Escape');
   await page.hover(`${jeju} .shot`);

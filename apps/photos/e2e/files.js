@@ -45,7 +45,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
 
   // ── and back ──
   await open(`${at}?folder=${encodeURIComponent('20240501_제주')}`, '.shot img[src]');
-  await page.click('.shot:nth-child(3) .shot-open');
+  await page.click('.shot:nth-child(3 of .shot) .shot-open');
   await page.waitForSelector('dialog.whole');
   const third = (await texts('.whole-head b'))[0];
   await page.click('.whole-act[aria-label="파일에서 보기"]');
@@ -73,9 +73,9 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   await page.click('.cover[data-folder="먹은 것"] .cover-open');
   await page.waitForSelector('.shot img[src]');
   const n = (await page.$$('.shot')).length;
-  await page.hover('.shot:nth-child(2)');
-  await page.click('.shot:nth-child(2) .shot-pick');
-  await page.click('.shot:nth-child(4) .shot-pick', { modifiers: ['Shift'] });
+  await page.hover('.shot:nth-child(2 of .shot)');
+  await page.click('.shot:nth-child(2 of .shot) .shot-pick');
+  await page.click('.shot:nth-child(4 of .shot) .shot-pick', { modifiers: ['Shift'] });
   await shot('picked');
   const [download] = await Promise.all([page.waitForRequest((r) => /\/files\/download\?pack=/.test(r.url())), page.click('.shots-bar button:has-text("내려받기")')]);
   step('고른 사진을 한 묶음으로 내려받는다', !!download);
@@ -97,7 +97,7 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
     return lit;
   };
   const before = await folders(), tree = '.beside-list li[data-path="화면"]';
-  const lit = await drag('.shot:nth-child(1) .shot-open', tree);
+  const lit = await drag('.shot:nth-child(1 of .shot) .shot-open', tree);
   step('사진을 끌어 옆의 폴더에 놓는다', await until(async () => (await folders())['화면'] === before['화면'] + 1) && lit && !(await page.$('dialog.whole')), JSON.stringify(await folders()));
   await page.click('.toast .link:has-text("되돌리기")');
   step('옮긴 것도 되돌린다', await until(async () => (await folders())['화면'] === before['화면']));
@@ -190,13 +190,13 @@ run('files', async ({ ctx, page, step, sleep, open, texts, shot, menuOf, menuIte
   const measure = (sel) => small.evaluate((s) => ({ over: document.documentElement.scrollWidth - innerWidth, left: [...document.querySelectorAll(`${s} button, ${s} .menu-item, .menu-item strong, .file-note`)].map((e) => `${e.textContent} ${e.ariaLabel ?? ''}`).filter((x) => /[가-힣]/.test(x) && !/맛집|jpg/.test(x)) }), sel);
   await small.goto(`${BASE}${at}?folder=${encodeURIComponent('맛집')}`, { waitUntil: 'networkidle' });
   await small.waitForSelector('.shot img[src]');
-  await small.tap('.shot:nth-child(1) .shot-pick');
+  await small.tap('.shot:nth-child(1 of .shot) .shot-pick');
   let w = await measure('.shots-bar');
   await small.screenshot({ path: require('path').join(__dirname, '../../../web/e2e/out/files-phone-picked.png') });
   step('폰: 고른 사진의 단추들이 넘치지 않고 영어로 읽힌다', w.over <= 0 && !w.left.length, JSON.stringify(w));
-  await small.tap('.shot:nth-child(1) .shot-pick');
+  await small.tap('.shot:nth-child(1 of .shot) .shot-pick');
   const long = () => small.evaluate(async () => {
-    const el = document.querySelector('.shot:nth-child(2) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
+    const el = document.querySelector('.shot:nth-child(2 of .shot) .shot-open'), r = el.getBoundingClientRect(), ev = (type) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, pointerType: 'touch', button: 0, clientX: r.x + 30, clientY: r.y + 30 });
     el.dispatchEvent(ev('pointerdown'));
     await new Promise((done) => setTimeout(done, 550));
     document.dispatchEvent(ev('pointerup'));
