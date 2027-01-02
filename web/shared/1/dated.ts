@@ -88,6 +88,26 @@ function unitOf(rows: Row[], o: Dated): Unit {
   return !days || n / days >= MIN ? 'day' : 'month';
 }
 
+/** Whether a box holds the list that is a scroll container — one that scrolls, or only sideways (a table's .table-wrap): a
+ * head sticks to that box's top, not under the window's header, so it is given --stuck 0 (else it is pushed down by the
+ * header's height inside the box, over the row under it: the runs' table, 2027-01-02). */
+function boxed(list: HTMLElement): boolean {
+  for (let e: HTMLElement | null = list; e && e !== document.body; e = e.parentElement) {
+    const s = getComputedStyle(e);
+    if (![s.overflowX, s.overflowY].every(v => v === 'visible' || v === 'clip')) return true;
+  }
+  return false;
+}
+
+/** The ground the list is drawn on: the first background that is not see-through, from the list up. A head is on it. */
+function groundOf(list: HTMLElement): string {
+  for (let e: HTMLElement | null = list; e; e = e.parentElement) {
+    const c = getComputedStyle(e).backgroundColor;
+    if (c && c !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(c)) return c;
+  }
+  return '';
+}
+
 /** Whether the window scrolls the list (and not a box of its own, as the list beside a text). */
 function byWindow(list: HTMLElement): boolean {
   for (let e: HTMLElement | null = list; e && e !== document.body; e = e.parentElement) {
@@ -113,7 +133,9 @@ function rail(list: HTMLElement, rows: Row[], o: Dated, unit: Unit, heads: Rail[
   const stand = (): void => {  // a list drawn before its page is put up: the rail goes beside it once it is there
     if (!list.isConnected) { if (frames++ < 120) requestAnimationFrame(stand); return; }
     if (!rl.el.isConnected) (list.closest('table') ?? list).after(rl.el);
-    if (byWindow(list)) list.style.removeProperty('--stuck'); else list.style.setProperty('--stuck', '0px');  // its own box's top
+    if (boxed(list)) list.style.setProperty('--stuck', '0px'); else list.style.removeProperty('--stuck');  // its box's top, or under the window's header
+    const ground = groundOf(list);
+    if (ground) list.style.setProperty('--dated-ground', ground); else list.style.removeProperty('--dated-ground');
     place(list, rl);
   };
   stand();

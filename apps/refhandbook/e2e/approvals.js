@@ -212,6 +212,16 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.click('main .segs button:has-text("은퇴")');
   step('은퇴한 기록은 제 갈래에 있고, 대신한 것으로 이어진다', (await texts('main table.records tbody a')).join() === 'old-probe,대체: fsx', JSON.stringify(await texts('main table.records tbody a')));
   await open('/sandbox/jobs', 'main table.jobs');
+  // a table's day head (R38): in its own row — not pushed down over the row under it —, on the table's ground, its word where
+  // every cell's begins; a table in a box that scrolls sideways is not stuck to the window (local-inference: the runs' table, 2027-01-02)
+  const dayRow = await page.evaluate(() => {
+    const tr = document.querySelector('main table.jobs tbody tr.dated-head'), td = tr?.firstElementChild, next = tr?.nextElementSibling?.firstElementChild;
+    if (!tr || !td || !next) return null;
+    const a = tr.getBoundingClientRect(), b = td.getBoundingClientRect(), c = next.getBoundingClientRect(), ground = (e) => { for (; e; e = e.parentElement) { const x = getComputedStyle(e).backgroundColor; if (x !== 'rgba(0, 0, 0, 0)' && x !== 'transparent') return x; } return ''; };
+    return { shift: Math.round(b.top - a.top), over: Math.round(b.bottom - c.top), own: ground(td), under: ground(next), pad: getComputedStyle(td).paddingLeft, padNext: getComputedStyle(next).paddingLeft };
+  });
+  step('표의 날짜 머리는 제 줄에 서고(밀려 다음 줄 위에 겹치지 않는다), 표의 바탕 위에 있으며, 글은 다른 칸과 같은 데서 시작한다 (R38)',
+    !!dayRow && Math.abs(dayRow.shift) <= 1 && dayRow.over <= 1 && dayRow.own === dayRow.under && dayRow.pad === dayRow.padNext, JSON.stringify(dayRow));
   await page.click('main table.jobs tbody tr:not(.dated-head) a');
   await page.waitForSelector('main pre');
   step('작업을 누르면 그 출력 · 스크립트 · 기다리는 계획으로 이어진다', page.url().endsWith('/sandbox/jobs/job%3Aaa11') && (await texts('main pre')).join().includes('db494a2') && (await texts('main dl a')).join() === 'fsx,dev,끝나면 결과를 읽는다', JSON.stringify(await texts('main dl a')));
