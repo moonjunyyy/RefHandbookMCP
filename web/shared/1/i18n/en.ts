@@ -18,7 +18,6 @@ export default {
   '찾기': 'Search',
   '보이는 것 모두 고르기': 'Pick all that is shown',
   '{name} 안의 것': 'What is in {name}',
-  '{n}개 더 있습니다. 찾아서 좁히세요. 모두 고르면 함께 고릅니다.': '{n} more. Narrow the list to see them; picking all picks them too.',
   '맞는 것이 없습니다.': 'Nothing fits.',
   // clipboard.ts
   '직접 복사': 'Copy manually',

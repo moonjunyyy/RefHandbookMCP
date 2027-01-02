@@ -2,7 +2,8 @@
 // them with Shift, picked or let go (picks.ts), all that is shown by one box, and a field that narrows the list. What they are and what is done with the picked ones is the caller's: its
 // buttons stand beside the field (`tools`), or are the OK of the dialog the list is in. A list may be a tree, whose branches open.
 
-import { h, num, replace } from '/auth/static/site.js';
+import { h, num, replace, seeker } from '/auth/static/site.js';
+import { long } from './long';
 import type { Child } from '/auth/static/site.js';
 import { t } from './i18n';
 import { picks } from './picks';
@@ -18,7 +19,6 @@ export interface One {
 }
 export interface Many { el: HTMLElement; picked: Set<string>; draw(all?: One[]): void; clear(): void }
 
-const SHOWN = 400;    // lines drawn at once; more are found by the field
 const OPEN = 60;      // a tree of no more than this stands open at first
 
 /** `changed`: something was picked, or let go. */
@@ -56,14 +56,13 @@ export function many(all: One[], { label, find = t('찾기'), picked = [], tools
   }
   function draw(next?: One[]): void {
     if (next) { all = next; for (const id of [...on]) if (!all.some(r => r.id === id && !r.fixed)) on.delete(id); }
-    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), tree = !words.length && all.some(r => r.deep);
+    const sought = seeker(field.value), words = field.value.trim(), tree = !words && all.some(r => r.deep);
     let shut = Infinity;
-    rows = words.length ? all.filter(r => words.every(w => (r.full ?? r.name).toLowerCase().includes(w)))
+    rows = words ? all.filter(r => sought(r.full ?? r.name))
       : all.filter(r => { const deep = r.deep ?? 0; if (deep > shut) return false; shut = isOpen(r) ? Infinity : deep; return true; });
     boxes.clear();
-    replace(list, rows.slice(0, SHOWN).map((r, i) => line(r, i, tree)),
-      rows.length > SHOWN && h('li', { class: 'many-one small muted' }, t('{n}개 더 있습니다. 찾아서 좁히세요. 모두 고르면 함께 고릅니다.', { n: num(rows.length - SHOWN) })),
-      !rows.length && h('li', { class: 'many-one small muted' }, words.length ? t('맞는 것이 없습니다.') : t('비어 있습니다.')));
+    if (rows.length) long(list, rows, (r, i) => line(r, i, tree), { same: true });  // all of them, drawn as the list's end comes (R39)
+    else replace(list, h('li', { class: 'many-one small muted' }, words ? t('맞는 것이 없습니다.') : t('비어 있습니다.')));
     show();
   }
   draw();

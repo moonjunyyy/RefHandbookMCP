@@ -3,6 +3,7 @@
 // the notes' own, and what they say that could not be understood is said, with the way to put it right.
 
 import { button, choice, count as badge, dialog, empty, flash, fold, folds, frame, go as open, groupHead, h, href, keys, main, menuButton, message, pageHead, primaryLink, ref, replace, section, sectionHead, title } from '/auth/static/site.js';
+import { long } from '/apps/site/shared/1/long.js';
 import type { Child, MenuSection } from '/auth/static/site.js';
 import { spanKeys, spans } from '/apps/site/shared/1/spans.js';
 import { columnsWord, entry, fields, roleWord } from './entry';
@@ -11,7 +12,6 @@ import { amounts, budget, count, dateWord, daysLeft, highest, money, monthWord, 
 import type { Book, Books, Group, Item, Side, Span, Undo, View, Where } from './lib';
 
 const LAST = 'budget.book';  // the one this browser looked at last
-const SHOWN = 60;            // rows drawn before the rest are asked for
 const PAST = 12;             // months set beside one another
 const LIST = 'budget-categories';
 
@@ -32,7 +32,7 @@ export async function book(): Promise<void> {
     if (vault) one = { id: want, label: want.slice(vault.id.length + 1), name: want.slice(vault.id.length + 1), vault: vault.id, in: vault.name, shared: vault.shared, folder: want.slice(vault.id.length + 1), months: 0, notes: 0, last: '' };
   }
   if (!one) { begin(); return; }
-  let mine: Book = one, view: View, picked: { side: Side; category: string } | null = null, shown = SHOWN, asking = 0;
+  let mine: Book = one, view: View, picked: { side: Side; category: string } | null = null, asking = 0;
 
   const head = h('div'), told = h('div', { class: 'budget-told' }), bars = h('div', { class: 'budget-bars' }), rows = h('div', { class: 'budget-rows' }), foot = h('div', { class: 'budget-foot' });
   const names = h('datalist', { id: LIST });
@@ -65,10 +65,9 @@ export async function book(): Promise<void> {
     address(); draw();
   }
   const again = (): void => void load().catch(e => flash('error', message(e)));
-  const step = (n: number): void => { if (view.span === 'all') return; at = plus(at, view.span === 'year' ? 12 * n : n); shown = SHOWN; again(); };
+  const step = (n: number): void => { if (view.span === 'all') return; at = plus(at, view.span === 'year' ? 12 * n : n); again(); };
   function pick(p: typeof picked): void {
     picked = p && picked && p.side === picked.side && p.category === picked.category ? null : p;
-    shown = SHOWN;
     draw();
     if (picked) rows.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -171,8 +170,9 @@ export async function book(): Promise<void> {
     const mayPlan = view.plan_of !== 'months' && view.plan_of !== 'sum';
     const its = sectionHead({ name: g ? g.category || t('분류 없음') : t('내역'), n: list.length,
       tools: [g && button(t('모두 보기'), () => pick(null), 'link'), mayPlan && g?.category && button(g.plan === null ? t('계획 적기…') : t('계획 편집…'), () => askPlan(g.category, g.plan, picked!.side), 'secondary'), mayPlan && !g && button(t('계획 추가…'), () => askPlan('', null, 'out'), 'secondary')] });
-    replace(rows, (list.length > 0 || g || view.out.length + view.in.length > 0) && its, list.length > 0 && h('ul', { class: 'budget-items' }, list.slice(0, shown).map(i => item(i, !g))),
-      list.length > shown && h('p', { class: 'actions' }, button(t('{n}개 더', { n: count(list.length - shown) }), () => { shown += 4 * SHOWN; drawRows(); }, 'secondary')));
+    const items = h('ul', { class: 'budget-items' });
+    replace(rows, (list.length > 0 || g || view.out.length + view.in.length > 0) && its, list.length > 0 && items);
+    if (list.length) long(items, list, i => item(i, !g), { same: true });  // all of them, drawn as the end comes (R39)
   }
   function item(i: Item, whose: boolean): HTMLElement {
     const li = h('li'), note = href('note', `${mine.vault}/${i.path}`);
@@ -205,7 +205,7 @@ export async function book(): Promise<void> {
         h('div', null, noteLink(x.path), x.over[0] ? ` › ${x.over[0]}` : ''), h('div', { class: 'small muted' }, `${x.kind === 'plan' ? t('계획') : x.side === 'in' ? t('들어온 것') : t('쓴 것')} · ${t('{n}줄', { n: count(x.rows) })} · ${columnsWord(x.columns)}`, x.flipped ? ` · ${t('빼기로 적힌 것이 쓴 돈')}` : '')))) })]),
       h('p', { class: 'small' }, view.span === 'month' && view.note.there ? noteLink(view.note.path, t('{path} 노트 열기', { path: view.note.path.replace(/\.md$/, '') })) : null));
   }
-  function go(month: string): void { at = month; span = 'month'; shown = SHOWN; again(); scrollTo({ top: 0 }); }
+  function go(month: string): void { at = month; span = 'month'; again(); scrollTo({ top: 0 }); }
 
   // ── one more
   async function make(): Promise<void> {

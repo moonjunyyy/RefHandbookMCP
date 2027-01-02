@@ -212,7 +212,7 @@ run('approvals', async ({ page, step, open, texts, menuItems, pick, shot, sleep,
   await page.click('main .segs button:has-text("은퇴")');
   step('은퇴한 기록은 제 갈래에 있고, 대신한 것으로 이어진다', (await texts('main table.records tbody a')).join() === 'old-probe,대체: fsx', JSON.stringify(await texts('main table.records tbody a')));
   await open('/sandbox/jobs', 'main table.jobs');
-  await page.click('main table.jobs tbody tr:first-child a');
+  await page.click('main table.jobs tbody tr:not(.dated-head) a');
   await page.waitForSelector('main pre');
   step('작업을 누르면 그 출력 · 스크립트 · 기다리는 계획으로 이어진다', page.url().endsWith('/sandbox/jobs/job%3Aaa11') && (await texts('main pre')).join().includes('db494a2') && (await texts('main dl a')).join() === 'fsx,dev,끝나면 결과를 읽는다', JSON.stringify(await texts('main dl a')));
   await open('/approvals#policy-dev', 'main .mount-row');

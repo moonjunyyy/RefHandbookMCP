@@ -1,7 +1,8 @@
 // What the pages of the photo folders share: the library as the service says it, the small pictures (several in one answer), a
 // grid of photos, a photo as large as the window, and the picking of a folder.
 
-import { act, api, dialog, go, h, menu, moment, num, pageHead, replace, tag } from '/auth/static/site.js';
+import { seeker, act, api, dialog, go, h, menu, moment, num, pageHead, replace, tag } from '/auth/static/site.js';
+import { long } from '/apps/site/shared/1/long.js';
 import type { AppContext, Child, Json, MenuSection } from '/auth/static/site.js';
 import { mark } from '/apps/site/shared/1/filekind.js';
 import { picks } from '/apps/site/shared/1/picks.js';
@@ -187,11 +188,11 @@ export async function pickFolder(lib: Library, title: string, { now = '', make =
   const clean = (): string => field.value.split('/').map(x => x.trim()).filter(Boolean).join('/');
   let chosen: string | null = now || null;
   const draw = (): void => {
-    const words = field.value.toLowerCase().split(/\s+/).filter(Boolean), may = any ? [...nodes(lib).values()].filter(n => (n.path || n.own || top) && !zipOf(n.path)).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => words.every(w => f.path.toLowerCase().includes(w)));
+    const sought = seeker(field.value), may = any ? [...nodes(lib).values()].filter(n => (n.path || n.own || top) && !zipOf(n.path)).map(n => ({ path: n.path, n: n.all })).sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true })) : lib.folders.filter(f => f.target), fit = may.filter(f => sought(f.path));
     const exact = may.some(f => f.path === clean());
     chosen = exact ? clean() : make && clean() ? clean() : null;
-    replace(list, (exact ? may : fit).slice(0, 200).map(f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },
-      h('button', { type: 'button', onclick: () => { field.value = f.path; draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))))));
+    long(list, exact ? may : fit, f => h('li', { role: 'option', 'aria-selected': String(f.path === chosen) },  // all of them, as the end comes (R39)
+      h('button', { type: 'button', onclick: () => { field.value = f.path; draw(); } }, mark({ name: '', kind: 'dir' }), h('span', null, folderName(f.path)), h('span', { class: 'badge' }, num(f.n)))), { same: true });
     list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
     const twin = chosen !== null && !exact && may.find(f => f.path.toLowerCase() === chosen!.toLowerCase());  // two folders, easily taken for one
     replace(said, chosen === null ? (clean() && t('그런 폴더가 없습니다.')) : !exact && [tag(t('새 폴더')), ' ', chosen, twin && [' · ', t('대소문자만 다른 폴더가 있습니다:'), ' ', h('button', { type: 'button', class: 'link', onclick: () => { field.value = twin.path; draw(); } }, twin.path)]]);

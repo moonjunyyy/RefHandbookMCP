@@ -997,3 +997,6 @@ tr.dated-head > td { position: sticky; top: var(--stuck, var(--head-h, 0px)); z-
 @media (pointer: coarse) {  /* a finger that scrolls by the window's edge scrolls: only the thumb, shown once the page moves, is taken */
   .dated-rail { width: 2.25rem; pointer-events: none; } .dated-thumb { height: 3rem; width: 6px; } .dated-rail.moving .dated-thumb { pointer-events: auto; right: 0; width: 1.5rem; background: transparent; }
   .dated-rail.moving .dated-thumb::after { content: ''; position: absolute; right: 2px; top: 0; bottom: 0; width: 6px; border-radius: 3px; background: var(--accent); } }
+
+/* the end of a long list, drawn or fetched as it comes (web/shared/1/long.ts, R39): nothing to see */
+.long-end { list-style: none; height: 1px; margin: 0; padding: 0; border: 0; }

@@ -2,7 +2,7 @@
 // days and its time, and taking time for one on the calendar. The page is pages/todo.ts, the lists of the main page and the
 // day lib/tasks.ts, and what is linked to a thing lib/linked.ts; what other apps use of all this is parts/todo.ts.
 
-import { dayWord as sayDay, api, clock, dialog, h, locale } from '/auth/static/site.js';
+import { dayWord as sayDay, api, clock, dialog, h } from '/auth/static/site.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from '../i18n';
 

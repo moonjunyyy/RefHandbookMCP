@@ -9,7 +9,7 @@
 // One file, importing no other page: it can become an app of its own without being written again. Its tab beside the
 // tree (pages/tree.ts) reads the same graph as a tree.
 
-import { api, button, empty, h, keys, link, main, message, pageHead, replace, tag } from '/auth/static/site.js';
+import { seeker, api, button, empty, h, keys, link, main, message, pageHead, replace, tag } from '/auth/static/site.js';
 import { t } from './i18n';
 import { editButton } from './lib/kg-edit';
 import { DENSE, disc, layOut, part, seed, shortName, tiesOf, viewOf } from './lib/kg-map';
@@ -462,7 +462,7 @@ export async function graph(): Promise<void> {
     button(shortName(n.title), () => pick(n.id), 'link'), h('span', { class: 'muted small' }, String(n.n ?? 0)));
   const found = h('ul', { class: 'kg-topics' });
   function narrow(): void {
-    const q = find.value.trim().toLowerCase(), some = [...topics].filter(n => n.title.toLowerCase().includes(q)).sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
+    const sought = seeker(find.value), some = [...topics].filter(n => sought(n.title)).sort((a, b) => (b.n ?? 0) - (a.n ?? 0));
     replace(found, some.length ? some.map(row) : h('li', { class: 'muted' }, t('그런 주제가 없습니다.')));
   }
   find.addEventListener('input', narrow);

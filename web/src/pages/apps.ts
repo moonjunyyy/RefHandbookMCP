@@ -6,7 +6,7 @@
 // added. The app's page says more — what it does, the widgets it offers the main page, its links — and its one
 // action is 추가, or 열기 with 빼기 beside it. Seeing the store marks every app seen (its "new" tag goes).
 
-import { button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, person, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
+import { seeker, button, cellsOf, isUnit, choice, flash, frame, go, h, link, main, menuButton, onApps, onMenu, pageHead, person, prefs, primaryLink, replace, savePrefs, section, sizeOf, tag, title, widgetsOf } from '/auth/static/site.js';
 import type { Address, Card, MenuSection } from '/auth/static/site.js';
 import { t } from '../i18n/site';
 import { setOn } from '../lib/added';
@@ -40,9 +40,9 @@ export function catalog(query = '', chip = ALL): HTMLElement {
   }
 
   const shown = (c: Card) => {
-    const q = search.value.trim().toLowerCase();
+    const q = search.value.trim(), sought = seeker(q);
     return (!chip || c.tags.includes(chip))
-      && (!q || `${c.title} ${c.description} ${c.about} ${c.tags.join(' ')} ${c.links.map(l => l.label).join(' ')}`.toLowerCase().includes(q));
+      && sought(c.title, c.description, c.about, c.tags.join(' '), c.links.map(l => l.label).join(' '));
   };
 
   /** An added app: its mark and name open it; its menu has its page and the way out. */

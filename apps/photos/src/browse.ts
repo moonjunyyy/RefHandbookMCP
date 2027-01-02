@@ -4,10 +4,11 @@
 // like any other: what the files app does with one — download, move, rename, delete, send into a folder — is done here too, by
 // the same file view (web/shared/1/explorer.ts), and each is a press away there.
 
-import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, tag, title } from '/auth/static/site.js';
+import { act, api, button, choice, dialog, empty, flash, go, h, help as help_, keys, main, menu, menuButton, message, num, onMenu, replace, seeker, tag, title } from '/auth/static/site.js';
 import type { AppContext, MenuItem, MenuSection } from '/auth/static/site.js';
 import { beside } from '/apps/site/shared/1/beside.js';
 import { dated, stuckUnder } from '/apps/site/shared/1/dated.js';
+import { ahead, long } from '/apps/site/shared/1/long.js';
 import type { Span } from '/apps/site/shared/1/dated.js';
 import { explorer, followed, inside, parentOf, toTrash } from '/apps/site/shared/1/explorer.js';
 import type { Change, Entry, Move } from '/apps/site/shared/1/explorer.js';
@@ -339,8 +340,12 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
   const root = h('p', { class: 'tree-top', ...dropAt('') }, h('a', { href: pageOf(id) }, mark({ name: '', kind: 'dir' }), lib.name));
   let words = '';
   function drawFolders(changed = false): void {
-    const now = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-    if (now.length) replace(list, h('ul', { class: 'tree explorer' }, lib.folders.filter(f => now.every(w => f.path.toLowerCase().includes(w))).slice(0, 300).map(f => h('li', { class: f.path === folder ? 'current' : null }, mark({ name: '', kind: 'dir' }), h('a', { href: address({ folder: f.path }) }, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))))));
+    const now = find.value.toLowerCase().split(/\s+/).filter(Boolean), sought = seeker(find.value);
+    if (now.length) {  // all that are found, drawn as the end comes (R39)
+      const found = h('ul', { class: 'tree explorer' });
+      replace(list, found);
+      long(found, lib.folders.filter(f => sought(f.path)), f => h('li', { class: f.path === folder ? 'current' : null }, mark({ name: '', kind: 'dir' }), h('a', { href: address({ folder: f.path }) }, folderName(f.path)), h('span', { class: 'badge' }, num(f.n))));
+    }
     else if (words || !list.childElementCount) replace(list, root, tree.tree);
     words = now.join(' ');
     root.classList.toggle('current', !folder && !byLook());
@@ -373,7 +378,7 @@ export async function browse(id: string, ctx: AppContext): Promise<void> {
     else if (f) void byOwn(f);
     else if (takes()) send();
   });
-  new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) void more(); }, { rootMargin: '800px' }).observe(end);
+  ahead(end, more);  // the next photos as the end comes (R39)
   keys([{ key: 'Escape', label: t('고르기 해제'), run: pickNone, when: () => picked.size > 0 },
     { key: 'Ctrl+a', label: t('모두 고르기'), run: () => pick(all.filter(p => !zipOf(p.folder)).map(p => p.id)), when: () => all.length > 0 },
     { key: 'Delete', label: t('고른 것 지우기'), run: () => tree.remove(pickedPhotos().map(photoOf)), when: () => picked.size > 0 && !lib.ro },

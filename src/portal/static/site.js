@@ -1764,6 +1764,11 @@ function size(n) {
   }
   return `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 && i > 0 ? 1 : 0 })} ${UNITS[i]}`;
 }
+const folded = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+function seeker(text) {
+  const words2 = folded(text).split(/\s+/).filter(Boolean);
+  return (...said2) => !words2.length || ((s) => words2.every((w) => s.includes(w)))(folded(said2.filter((x) => x !== null && x !== void 0 && x !== false).join(" ")));
+}
 function href(kind, id = "") {
   if (kind === "app") return frame.cards.find((c) => c.id === id)?.href || null;
   return frame.kinds[kind]?.replace("{id}", () => id.split("/").map(encodeURIComponent).join("/")) ?? null;
@@ -2534,6 +2539,7 @@ export {
   flash,
   flashNext,
   fold,
+  folded,
   folds,
   fontSheet,
   form,
@@ -2600,6 +2606,7 @@ export {
   savePrefs,
   section,
   sectionHead,
+  seeker,
   select,
   setLang,
   settingsLent,

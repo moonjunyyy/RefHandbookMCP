@@ -8,7 +8,7 @@
 // It is a list to look through: a line a thing, its title and whose and when; what it holds opens under it (the frame's
 // fold). The one opened last stays in the address (?open=<id>), so that a link leads to it open: the main page's widget's do.
 
-import { account, act, ago, api, button, choice, dialog, empty, flash, fold, folds, go, h, help, href, link, main, message, meta, pageHead, parts, person, replace, report, section, tag, title, when } from '/auth/static/site.js';
+import { seeker, account, act, ago, api, button, choice, dialog, empty, flash, fold, folds, go, h, help, href, link, main, message, meta, pageHead, parts, person, replace, report, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json, MenuSection } from '/auth/static/site.js';
 import { n_, t } from './i18n';
 import { dated } from '/apps/site/shared/1/dated.js';
@@ -68,7 +68,7 @@ export async function boardPage(): Promise<void> {
   }
 
   const sought = () => search.value.trim().toLowerCase();
-  const found = (text: string) => !sought() || text.includes(sought());
+  const found = (text: string) => seeker(search.value)(text);
   const showing = (which: string) => view === ALL || view === which;
   /** A line of the board: the frame's; which one is open is in the address. */
   const line: Line = ({ id, within, ...one }, attrs) => fold({ ...one, hint: hit(sought(), one.title, within), open: opened === id,

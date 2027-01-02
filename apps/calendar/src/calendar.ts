@@ -23,6 +23,7 @@
 // an event is linked to is on its card.
 
 import { act, button, choice, count, dayKey, dayWord, dialog, empty, flash, form, frame, go, groupHead, h, help, href, keys, link, locale, main, menu, menuButton, message, monthGrid, onMenu, pageHead, parts, peek, person, primaryLink, ref, replace, sectionHead, title, when } from '/auth/static/site.js';
+import { ahead } from '/apps/site/shared/1/long.js';
 import type { Json, MenuSection, Parts } from '/auth/static/site.js';
 import { t } from './i18n';
 import { addDays, cal, daysOf, fromServer, hm, midnight, minutesOf, monday, stands, toUtc } from './lib/time';
@@ -818,8 +819,9 @@ export async function calendar(): Promise<void> {
         stuck(groupHead(button(dayWord(k, today), () => show('day', k), 'link'))),  // the frame's name of a day; it stays while its events are read (R38)
         h('div', { class: 'day-list' }, days[k].slice().sort(byTime).map(o => h('div', { class: 'day-row' }, chip(o, true), menuButton(() => eventMenu(o))))));
     });
-    const more = listDays < LIST_MAX ? [h('p', { class: 'actions' }, button(t('더 보기'), () => { listDays = Math.min(LIST_MAX, listDays + LIST_DAYS); void refresh(); }, 'secondary'))] : [];
-    replace(list, [...(groups.length ? groups : [empty(t('일정이 없습니다.'))]), ...more]);
+    const end = h('div', { class: 'long-end', 'aria-hidden': 'true' });  // the next days as the list's end comes (R39)
+    replace(list, [...(groups.length ? groups : [empty(t('일정이 없습니다.'))]), listDays < LIST_MAX && end]);
+    if (listDays < LIST_MAX) ahead(end, () => { if (!end.isConnected) return; listDays = Math.min(LIST_MAX, listDays + LIST_DAYS); return refresh(); });
   }
 
   /** The year: its twelve months, each day at the level of its events; a month's name opens the month, a day its day. */

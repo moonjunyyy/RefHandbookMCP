@@ -7,7 +7,7 @@
 // it rests on and what came of it elsewhere are marked where they stand. From there the outline is read again from it: what
 // came of it (down), or what it rests on, across topics (up). One file, importing no other page, as the drawing is.
 
-import { api, button, empty, h, keys, main, message, pageHead, replace, select, title } from '/auth/static/site.js';
+import { seeker, api, button, empty, h, keys, main, message, pageHead, replace, select, title } from '/auth/static/site.js';
 import type { Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { editButton } from './lib/kg-edit';
@@ -79,7 +79,7 @@ export async function tree(): Promise<void> {
   // ── what is seen ──
   /** The lines to draw: those shown and asked for, each under all it stands under. */
   function visible(): Line[] {
-    const said = (l: Line): boolean => !words || `${l.code} ${l.says} ${l.row?.head ?? ''}`.toLowerCase().includes(words);
+    const sought = seeker(words), said = (l: Line): boolean => !words || sought(l.code, l.says, l.row?.head);
     const keep = new Map<Line, boolean>();
     const kept = (l: Line): boolean => {
       const below = l.kids.map(kept).some(Boolean), me = !!l.row && shown.has(l.how) && said(l);

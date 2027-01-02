@@ -436,11 +436,11 @@ run('calendar', async ({ page, step, open, texts, menuOf, menuItems, pick, shot,
   await page.waitForSelector('.cal-list .cal-list-day');
   step('a 는 목록이다: 일정 있는 날만, 날마다 묶여, 일정마다 메뉴 (C41, C45)', page.url().includes('v=list')
     && (await page.$$eval('.cal-list .cal-list-day', (days) => days.length >= 1 && days.every((d) => d.querySelectorAll('.day-row .cal-ev').length >= 1 && d.querySelectorAll('.day-row button.more').length === d.querySelectorAll('.day-row').length)))
-    && !!(await page.$('.cal-list button:text-is("더 보기")')), page.url());
-  const firstSpan = reads.length ? spanDays(reads[reads.length - 1]) : 0;
-  await page.click('.cal-list button:text-is("더 보기")');
-  await sleep(300);
-  step('더 보기는 목록이 읽는 날을 늘린다 (C45)', firstSpan > 0 && spanDays(reads[reads.length - 1]) > firstSpan, `${firstSpan} → ${reads.length ? spanDays(reads[reads.length - 1]) : '-'}`);
+    && !(await page.$('.cal-list button:text-is("더 보기")')) && !!(await page.$('.cal-list .long-end')), page.url());
+  const firstSpan = reads.length ? spanDays(reads[0]) : 0;
+  await page.evaluate(() => document.querySelector('.cal-list .long-end')?.scrollIntoView());
+  await sleep(600);
+  step('목록의 끝에 닿으면 목록이 읽는 날이 늘어난다: 누를 단추 없이 (C45, frame R39)', firstSpan > 0 && spanDays(reads[reads.length - 1]) > firstSpan, `${firstSpan} → ${reads.length ? spanDays(reads[reads.length - 1]) : '-'}`);
   page.off('request', onRead);
   await page.keyboard.press('y');
   await page.waitForSelector('.cal-year .month');

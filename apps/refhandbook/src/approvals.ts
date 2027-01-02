@@ -3,7 +3,7 @@
 // have their own beside it, a list whose rows open the thing in full. The sandbox itself — its containers, images, units and
 // jobs — is pages/sandbox.ts. The same parts as every page of the site: nothing here is drawn elsewhere.
 
-import { act, agents, api, button, choice, count, empty, flashNext, form, go, h, link, main, menuButton, message, pageHead, primaryLink, replace, section, tag, title, when } from '/auth/static/site.js';
+import { seeker, act, agents, api, button, choice, count, empty, flashNext, form, go, h, link, main, menuButton, message, pageHead, primaryLink, replace, section, tag, title, when } from '/auth/static/site.js';
 import type { Child, Json } from '/auth/static/site.js';
 import { t } from './i18n';
 import { fields, historyHref, HOST, KIND, kindWord, recordHref, recordMenu, STATE, stateTag, usedBy, value, who } from './lib/records';
@@ -115,7 +115,7 @@ export async function records(): Promise<void> {
     if (s) p.set('q', search.value);
     if (kind) p.set('kind', kind);
     history.replaceState(null, '', location.pathname + (p.toString() ? `?${p}` : ''));
-    const list = all.filter(r => (kind === RETIRED ? r.state === RETIRED : r.state !== RETIRED && (!kind || r.kind === kind)) && (!s || `${r.name} ${r.description}`.toLowerCase().includes(s)));
+    const list = all.filter(r => (kind === RETIRED ? r.state === RETIRED : r.state !== RETIRED && (!kind || r.kind === kind)) && seeker(search.value)(r.name, r.description));
     replace(body, list.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'records' },
       h('thead', null, h('tr', null, [t('이름'), t('종류'), t('상태'), t('바뀐 때'), t('다음')].map(x => h('th', null, x)))),
       h('tbody', null, list.map(r => h('tr', null,
