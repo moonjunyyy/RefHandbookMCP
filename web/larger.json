@@ -1,15 +1,33 @@
 {
-  "about": "Real-ESRGAN's compact networks (Xintao Wang, Liangbin Xie, Chao Dong, Ying Shan; BSD 3-Clause), as their release v0.2.5.0 has them: a picture four times as large, for the people's devices (web/shared/1/finer.ts). Of the one for photos there are two, which take more or less noise away; the page mixes them.",
-  "from": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/",
-  "photo": {
-    "layers": 32,
-    "files": {
-      "realesr-general-x4v3": "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
-      "realesr-general-wdn-x4v3": "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca"
-    }
-  },
-  "drawing": {
-    "layers": 16,
-    "files": { "realesr-animevideov3": "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d" }
-  }
+  "about": "The networks that draw pictures larger on the people's devices (web/shared/1/finer.ts), as those who made them give them away: what each is for, its shape (web/scripts/larger.mjs), and its files with what they have to be. `photo` has two files, which take more or less noise away: the page mixes them. An id is kept on the people's devices as what they chose, so it stays. What is given on of them is in web/larger.LICENSE.txt.",
+  "nets": [
+    { "id": "photo", "for": "photo", "scale": 4, "shape": {"kind": "compact", "layers": 32}, "name": "Real-ESRGAN general v3", "by": "Xintao Wang, Liangbin Xie, Chao Dong, Ying Shan", "licence": "BSD-3-Clause", "home": "https://github.com/xinntao/Real-ESRGAN",
+      "files": {
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth": "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-wdn-x4v3.pth": "1641f8c4464b9f097c9fdda5589273713f67cf59f3d909e0bd688f0cee269dca" } },
+    { "id": "photo-near", "for": "photo", "scale": 2, "shape": {"kind": "compact", "layers": 16}, "name": "2xNomosUni_compact_multijpg_ldl", "by": "Philip Hofmann", "licence": "CC-BY-4.0", "home": "https://github.com/Phhofm/models/releases/tag/2xNomosUni_compact_multijpg_ldl",
+      "files": {
+        "https://github.com/Phhofm/models/releases/download/2xNomosUni_compact_multijpg_ldl/2xNomosUni_compact_multijpg_ldl.pth": "3127e5fe3085b13765314eb643a0654afc1a596b6d948af2be1e790299ce3365" } },
+    { "id": "photo-clean", "for": "photo", "scale": 4, "shape": {"kind": "compact", "layers": 16}, "name": "4xLSDIRCompactN3", "by": "Philip Hofmann", "licence": "CC-BY-4.0", "home": "https://github.com/Phhofm/models/releases/tag/4xLSDIRCompact3",
+      "files": {
+        "https://github.com/Phhofm/models/releases/download/4xLSDIRCompact3/4xLSDIRCompactN.pth": "a16710b93aeb34ab533aa5154c1a5c1b6ed420d1ac39791faede57087b694e7a" } },
+    { "id": "photo-strong", "for": "photo", "scale": 2, "shape": {"kind": "compact", "layers": 16}, "name": "2xNomosUni_compact_otf_medium", "by": "Philip Hofmann", "licence": "CC-BY-4.0", "home": "https://github.com/Phhofm/models/releases/tag/2xNomosUni_compact_otf_medium",
+      "files": {
+        "https://github.com/Phhofm/models/releases/download/2xNomosUni_compact_otf_medium/2xNomosUni_compact_otf_medium.pth": "d9f767194d5163e5b1604ccd87f24f12f23562ed66245bba058eea1f4686ca5a" } },
+    { "id": "drawing", "for": "drawing", "scale": 4, "shape": {"kind": "compact", "layers": 16}, "name": "Real-ESRGAN animevideo v3", "by": "Xintao Wang, Liangbin Xie, Chao Dong, Ying Shan", "licence": "BSD-3-Clause", "home": "https://github.com/xinntao/Real-ESRGAN",
+      "files": {
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-animevideov3.pth": "b8a8376811077954d82ca3fcf476f1ac3da3e8a68a4f4d71363008000a18b75d" } },
+    { "id": "drawing-pressed", "for": "drawing", "scale": 2, "shape": {"kind": "compact", "layers": 16}, "name": "2xHFA2k_compact_multijpg", "by": "Philip Hofmann", "licence": "CC-BY-4.0", "home": "https://github.com/Phhofm/models/releases/tag/2xHFA2k_compact_multijpg",
+      "files": {
+        "https://github.com/Phhofm/models/releases/download/2xHFA2k_compact_multijpg/2xHFA2k_compact_multijpg.pth": "19cf4ab7da0f970964962637eb9b4ec81d99b4bea1afff3d889689e79327cdbb" } },
+    { "id": "drawing-near", "for": "drawing", "scale": 2, "shape": {"kind": "artcnn", "blocks": 8, "width": 64}, "name": "ArtCNN R8F64", "by": "João Chrisóstomo", "licence": "MIT", "home": "https://github.com/Artoriuz/ArtCNN",
+      "files": {
+        "https://github.com/Artoriuz/ArtCNN/releases/download/v1.6.2/ArtCNN_R8F64.onnx": "e446f67ce1c36e281d4fccf3082956656d605c101450406fbec0ad372f44722c" } },
+    { "id": "drawing-light", "for": "drawing", "scale": 2, "shape": {"kind": "artcnn", "layers": 4, "width": 32}, "name": "ArtCNN C4F32", "by": "João Chrisóstomo", "licence": "MIT", "home": "https://github.com/Artoriuz/ArtCNN",
+      "files": {
+        "https://github.com/Artoriuz/ArtCNN/releases/download/v1.6.2/ArtCNN_C4F32.onnx": "b1a1130469a0538d4484fc3d6ca39854ef3906a3a01df8799997b6ed0408f6ea" } },
+    { "id": "drawing-sharp", "for": "drawing", "scale": 2, "shape": {"kind": "artcnn", "layers": 4, "width": 32}, "name": "ArtCNN C4F32 DS", "by": "João Chrisóstomo", "licence": "MIT", "home": "https://github.com/Artoriuz/ArtCNN",
+      "files": {
+        "https://github.com/Artoriuz/ArtCNN/releases/download/v1.6.2/ArtCNN_C4F32_DS.onnx": "44b9e9bb2e5c3846f52cf354792a20b736554c39837561741fc17aec01046d85" } }
+  ]
 }

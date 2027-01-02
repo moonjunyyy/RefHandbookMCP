@@ -68,7 +68,7 @@ export function read(first: Book, desk: Desk): void {
       const { fined } = await late(() => import('/apps/site/shared/1/fineset.js'));
       if (!d.isConnected) return;
       const seen = (): { img: HTMLImageElement; in: Element | null }[] => { const at = (under() ? down : stage).getBoundingClientRect(); return [...(under() ? down : spread).querySelectorAll<HTMLImageElement>('.leaf img')].filter(img => { const r = img.getBoundingClientRect(); return r.bottom > at.top && r.top < at.bottom && r.right > at.left && r.left < at.right; }).map(img => ({ img, in: img.closest('.leaf') })); };
-      fine ??= fined(pages, 'book', seen, () => { const img = pics.get(at); return img?.isConnected ? { img, name: book.pages[at].name } : null; }, now_ => finer.setAttribute('aria-expanded', String(now_)));
+      fine ??= fined(pages, 'book', seen, () => { const img = pics.get(at); return img?.isConnected ? { img, name: book.pages[at].name } : null; }, now_ => finer.setAttribute('aria-expanded', String(now_)), coming);
       if (!fine.el.isConnected) all.append(fine.el);
     }
     fine.show(on);
@@ -120,13 +120,27 @@ export function read(first: Book, desk: Desk): void {
     return el;
   };
 
+  /** How high an opening is drawn, and the widths of its leaves for a height of one. */
+  function laid(here: Leaf[]): { of: number[]; high: number } {
+    const of = here.map(ratio), sum = of.reduce((a, b) => a + b, 0), W = stage.clientWidth, H = stage.clientHeight;
+    const most = Math.min(...here.map(l => (book.pages[l.page].height || Infinity) * LARGER));
+    return { of, high: Math.min(most, W / sum, book.how.fit === 'width' ? Infinity : H) };
+  }
+  /** The pages that are turned to next, and how wide their pictures will be: drawn by a network before they are looked at (fine.ts). */
+  function coming(): { img: HTMLImageElement; width: number }[] {
+    if (under()) { const foot = down.getBoundingClientRect().bottom; return [...down.querySelectorAll<HTMLImageElement>('.leaf img')].filter(img => img.getBoundingClientRect().top >= foot).slice(0, 2).map(img => ({ img, width: img.getBoundingClientRect().width })); }
+    const next = open[now + 1];
+    if (!next) return [];
+    const { of, high } = laid(next);
+    return next.flatMap((l, k) => { const img = pics.get(l.page); return img ? [{ img, width: of[k] * high * (l.half ? 2 : 1) }] : []; });
+  }
+
   /** Draws the opening where the person is; `end`: they came back to it, and begin at its foot. */
   function draw(end = false): void {
     const here = open[now];
     if (!here) replace(spread, last());
     else {
-      const of = here.map(ratio), sum = of.reduce((a, b) => a + b, 0), W = stage.clientWidth, H = stage.clientHeight;
-      const most = Math.min(...here.map(l => (book.pages[l.page].height || Infinity) * LARGER)), high = Math.min(most, W / sum, book.how.fit === 'width' ? Infinity : H);
+      const { of, high } = laid(here);
       const near = new Set([now - 1, now, now + 1, now + 2].flatMap(k => open[k]?.map(l => l.page) ?? []));
       for (const [i, img] of pics) if (!near.has(i)) { pics.delete(i); img.removeAttribute('src'); }  // one still on its way is not waited for
       replace(spread, here.map((l, k) => { const el = leaf(l, pic(l.page)); el.style.width = `${of[k] * high}px`; el.style.height = `${high}px`; return el; }));

@@ -39,7 +39,7 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
   const back = act(BACK, t('이전 그림'), () => turn(-1)), next = act(NEXT, t('다음 그림'), () => turn(1));
   back.classList.add('back'); next.classList.add('next');
   const take = h('a', { class: 'whole-act', 'aria-label': t('내려받기'), title: t('내려받기'), download: '' }, icon(TAKE));
-  let fine: Fined | null = null;
+  let fine: Fined | null = null, beside: HTMLImageElement[] = [];
   const finer = act(FINE, t('보기 다듬기'), () => void set(!fine?.shown()));
   finer.setAttribute('aria-expanded', 'false');
   /** How the pictures are to look: brought when it is asked for, or was asked for the last time. */
@@ -47,7 +47,8 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
     if (!fine) {
       const { fined } = await late(() => import('./fineset'));
       if (!d.isConnected) return;
-      fine ??= fined(stage, 'picture', () => [{ img }], () => (img.hidden ? null : { img, name: all[at].name }), now => finer.setAttribute('aria-expanded', String(now)));
+      fine ??= fined(stage, 'picture', () => [{ img }], () => (img.hidden ? null : { img, name: all[at].name }), now => finer.setAttribute('aria-expanded', String(now)),
+        () => beside.map(q => ({ img: q, width: q.naturalWidth * Math.min(1, stage.clientWidth / (q.naturalWidth || 1), stage.clientHeight / (q.naturalHeight || 1)) })));
       if (!fine.el.isConnected) all_.append(fine.el);
     }
     fine.show(on);
@@ -86,7 +87,7 @@ export function whole(all: Pic[], start: number, { raw, shut, acts = [] }: { raw
     fine?.again();
     if (img.src === all[at].small) return;
     about.textContent += ` · ${img.naturalWidth.toLocaleString(locale())} × ${img.naturalHeight.toLocaleString(locale())}`;
-    for (const q of [all[at + 1], all[at - 1]]) if (q) new Image().src = raw(q.path);  // the ones a step away are there when asked for
+    beside = [all[at + 1], all[at - 1]].filter(Boolean).map(q => { const one = new Image(); one.addEventListener('load', () => fine?.again()); one.src = raw(q.path); return one; });  // the ones a step away are there when asked for
   });
   const wrong = (): void => { img.hidden = true; stage.append(unseen(all[at].name)); };
   img.addEventListener('error', wrong);
