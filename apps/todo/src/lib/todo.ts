@@ -2,7 +2,7 @@
 // days and its time, and taking time for one on the calendar. The page is pages/todo.ts, the lists of the main page and the
 // day lib/tasks.ts, and what is linked to a thing lib/linked.ts; what other apps use of all this is parts/todo.ts.
 
-import { api, clock, dialog, h, locale } from '/auth/static/site.js';
+import { dayWord as sayDay, api, clock, dialog, h, locale } from '/auth/static/site.js';
 import { timeWord } from '/apps/site/shared/1/time.js';
 import { t } from '../i18n';
 
@@ -37,16 +37,8 @@ export function said(x: Pick<Task, 'day' | 'due' | 'done'>, today = todayKey()):
   return late ? { on, text: t('{n}일 지남', { n: late }), tone: 'bad' } : { on, text: on && dayWord(on, today), tone: on === today ? 'warn' : '' };
 }
 
-/** A day, as it is said from today. */
-export function dayWord(day: string, today = todayKey()): string {
-  const n = daysBetween(today, day);
-  if (n === 0) return t('오늘');
-  if (n === 1) return t('내일');
-  if (n === -1) return t('어제');
-  const d = fromDay(day);
-  if (n > 1 && n < 7) return d.toLocaleDateString(locale(), { weekday: 'long' });
-  return d.toLocaleDateString(locale(), { ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), month: 'long', day: 'numeric' });
-}
+/** A day, as it is said from today: the frame's one way (web/frame/say.ts). */
+export const dayWord = (day: string, today = todayKey()): string => sayDay(day, today);
 
 export const lengthOf = (b: Block) => Math.round((new Date(b.end).getTime() - new Date(b.start).getTime()) / 60000);
 

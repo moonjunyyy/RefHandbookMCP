@@ -53,6 +53,8 @@ export const EN: Record<string, string> = {
   '적음': 'Few',
   '많음': 'Many',
   '오늘': 'Today',
+  '내일': 'Tomorrow',
+  '어제': 'Yesterday',
   '가장 많은 날 {n}': 'Busiest day {n}',
   '앱 바 편집…': 'Edit the app bar…',
   '앱 가게': 'App store',

@@ -4,7 +4,7 @@
 // it and goes to a date by a press or a drag. A list fetched by pieces says the dates of all of it (`spans`) and brings a row
 // in (`reach`), so that the rail is the whole list's. The heads have the look of a list's group names (.menu-title).
 
-import { h, locale } from '/auth/static/site.js';
+import { dayWord, groupHead, h, locale } from '/auth/static/site.js';
 import { t } from './i18n';
 
 /** A row of the list and when it is of (seconds; null: of no known time). */
@@ -35,16 +35,14 @@ const keyOf = (at: number | null, zone?: string): string => {
 };
 const cut = (key: string, unit: Unit): string => (unit === 'month' ? key.slice(0, 7) : key);
 
-/** A head's words: 오늘, 어제, or the day in words (the year only when it is not this one); a month: its name. */
+/** A head's words: a day as the frame says one from today (dayWord: 오늘, 어제, 12월 30일), on the list's clock; a month: its
+ * name, with its year only when it is not this one. */
 function named(key: string, unit: Unit, zone?: string): string {
   if (!key) return t('날짜 없음');
-  const now = Date.now() / 1000;
-  if (unit === 'day' && key === keyOf(now, zone)) return t('오늘');
-  if (unit === 'day' && key === keyOf(now - 86400, zone)) return t('어제');
-  const [y, m, d] = key.split('-').map(Number);
-  const thisYear = y === Number(keyOf(now, zone).slice(0, 4));
-  return new Date(Date.UTC(y, m - 1, d || 1, 12)).toLocaleDateString(locale(), {
-    timeZone: 'UTC', ...(thisYear ? {} : { year: 'numeric' }), month: 'long', ...(unit === 'day' ? { day: 'numeric', weekday: 'long' } : {}) });
+  const today = keyOf(Date.now() / 1000, zone);
+  if (unit === 'day') return dayWord(key, today);
+  const [y, m] = key.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1, 12)).toLocaleDateString(locale(), { timeZone: 'UTC', ...(y === Number(today.slice(0, 4)) ? {} : { year: 'numeric' }), month: 'long' });
 }
 /** A mark of the rail: the month, short; the year where it begins one. */
 function marked(key: string, year: boolean): string {
@@ -68,8 +66,11 @@ export function dated(list: HTMLElement, rows: Row[], o: Dated = {}): void {
     const key = cut(keyOf(r.at, o.zone), unit);
     if (key === was) return;
     was = key;
-    const head = h(list.tagName === 'UL' || list.tagName === 'OL' ? 'li' : 'div', { class: 'dated-head', role: 'heading', 'aria-level': '3' },
-      named(key, unit, o.zone));
+    const name = groupHead(named(key, unit, o.zone));  // the look of every group's title (a to-do's day, a widget's group)
+    const head = list.tagName === 'UL' || list.tagName === 'OL' ? h('li', { class: 'dated-head' }, name) : name;
+    head.classList.add('dated-head');
+    head.setAttribute('role', 'heading');
+    head.setAttribute('aria-level', '3');
     r.el.before(head);
     heads.push({ el: head, key, first: i });
   });
