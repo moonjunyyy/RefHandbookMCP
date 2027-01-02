@@ -1857,17 +1857,53 @@ def test_a_blocks_safety_is_checked_and_reaches_its_agent_and_the_helpers_under_
 
     class Asked(P.Fake):
         async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
-            asked.append((opts.agent["goal"].split("\n")[0], opts.safety))
+            asked.append((opts.agent["goal"].split("\n")[0], opts.safety, opts.image))
             return await super().step(http, key, model, system, tools, history, opts)
 
     fake = Asked(round_policy(99, spawn={"mode": "fresh", "goal": "a part"}))
     crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
-    run = _flow_run(crew, {"steps": [block("work", "do the work", team=True, safety={cats[1]: "BLOCK_LOW_AND_ABOVE"})]})
+    image = {"aspect_ratio": "9:16", "image_size": "4K"}  # the pictures' settings go the same way (local-inference T117)
+    run = _flow_run(crew, {"steps": [block("work", "do the work", team=True, safety={cats[1]: "BLOCK_LOW_AND_ABOVE"}, image=image)]})
     asyncio.run(_drive(crew, run))
     want = {cats[1]: "BLOCK_LOW_AND_ABOVE"}
     assert len(_helpers(crew, run)) == 1
-    assert {g: x for g, x in asked if g in ("do the work", "a part")} == {"do the work": want, "a part": want}
-    assert all(x is None for g, x in asked if g not in ("do the work", "a part"))
+    assert {g: (x, i) for g, x, i in asked if g in ("do the work", "a part")} == {"do the work": (want, image), "a part": (want, image)}
+    assert all(x is None and i is None for g, x, i in asked if g not in ("do the work", "a part"))
+
+
+def test_gemini_is_sent_the_image_settings_asked_and_leaves_them_out_for_a_model_that_refuses_them():
+    """local-inference T117: the pictures' aspect ratio and size a block sets (flows: image, of providers.GEMINI_IMAGE) go as
+    generationConfig.imageConfig; a model that refuses them (a text model: a 400 naming it) is sent the rest, and kept so."""
+    import copy
+    import json as jsonlib
+
+    from refhandbook.agents.http import Response
+
+    bodies = []
+
+    class Http:
+        async def post(self, url, json, headers):  # noqa: A002 — the request body
+            bodies.append(copy.deepcopy(json))
+            if "text-model" in url and "imageConfig" in json.get("generationConfig", {}):
+                return Response(400, {}, jsonlib.dumps({"error": {"message": "Invalid JSON payload received. Unknown name "
+                    "\"imageConfig\" at 'generation_config': Cannot find field."}}).encode())
+            return Response(200, {}, jsonlib.dumps(_ok(P.Gemini())).encode())
+
+    a = P.Gemini()
+    want = {"aspect_ratio": "16:9", "image_size": "2K"}
+    asyncio.run(a.step(Http(), "", "picture-model", "sys", [], a.user("hi"), P.Options(image=want)))
+    assert bodies[0]["generationConfig"]["imageConfig"] == {"aspectRatio": "16:9", "imageSize": "2K"}
+    step = asyncio.run(a.step(Http(), "", "text-model", "sys", [], a.user("hi"), P.Options(image=want)))
+    assert step.text == "ok" and "imageConfig" in bodies[1]["generationConfig"] and "imageConfig" not in bodies[2].get("generationConfig", {})
+    asyncio.run(a.step(Http(), "", "text-model", "sys", [], a.user("hi"), P.Options(image=want)))
+    assert "imageConfig" not in bodies[3].get("generationConfig", {})  # kept for that model: no second 400
+    asyncio.run(a.step(Http(), "", "picture-model", "sys", [], a.user("hi"), P.Options()))
+    assert "imageConfig" not in bodies[4].get("generationConfig", {})  # none asked: the model's defaults
+    # a block says them of GEMINI_IMAGE's values, and nothing else
+    assert flows.check({"steps": [block("a", "x", image=want)]})["steps"][0]["image"] == want
+    for bad in ({"aspect_ratio": "7:5"}, {"image_size": "2k"}, {"size": "2K"}, "2K"):
+        with pytest.raises(TeamError):
+            flows.check({"steps": [block("a", "x", image=bad)]})
 
 
 def test_gemini_is_sent_the_safety_asked_and_leaves_out_a_category_its_model_refuses():

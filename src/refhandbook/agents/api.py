@@ -204,7 +204,9 @@ def install(m: Any, *, stores: Callable[[str], Handbook], who: Callable[[Request
                 "defaults": {k: v for k, v in DEFAULT_GRANT.items() if k != "routes"} | {"policy": usual}, "max_routes": MAX_ROUTES,
                 "providers": list(K.PROVIDERS), "formats": list(K.FORMATS),
                 # what a block may set of a provider's safety filters (flows: safety): Gemini's categories and thresholds
-                "safety": {"gemini": {k: list(v) for k, v in P.GEMINI_SAFETY.items()}}}
+                "safety": {"gemini": {k: list(v) for k, v in P.GEMINI_SAFETY.items()}},
+                # what a block may set of the pictures its model makes (flows: image): Gemini's ratios and sizes
+                "image": {"gemini": {k: list(v) for k, v in P.GEMINI_IMAGE.items()}}}
 
     # ── what the user has said of themselves (local-inference U64): for a chat's site model, in front of its first turn ──
 

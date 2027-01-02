@@ -177,6 +177,15 @@ GEMINI_SAFETY: dict[str, tuple[str, ...]] = {
     "thresholds": ("OFF", "BLOCK_NONE", "BLOCK_ONLY_HIGH", "BLOCK_MEDIUM_AND_ABOVE", "BLOCK_LOW_AND_ABOVE"),
 }
 
+# Gemini's image settings (generateContent generationConfig.imageConfig: ai.google.dev/api/generate-content, ImageConfig;
+# local-inference T117): the aspect ratio and the size of the pictures an image model (Nano Banana) makes, as the API names
+# them. One not set is the model's default (1K; a ratio from the pictures it is given); a model that takes one not (the
+# text models, or a size it has not: Flash Lite Image 1K only) refuses it, and it is left out for that model (_yielded).
+GEMINI_IMAGE: dict[str, tuple[str, ...]] = {
+    "aspect_ratio": ("1:1", "1:4", "4:1", "1:8", "8:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"),
+    "image_size": ("512", "1K", "2K", "4K"),
+}
+
 LIVE_TOOL = "reply"  # the tool whose `text` the user is shown as it is written (agents/crew.py: a chat's answer)
 
 
@@ -206,6 +215,7 @@ class Options:
     think: bool = False  # ask the provider to show its thinking, where it can (Adapter.thoughts_path)
     thought: Callable[[str], None] | None = None  # with live: hears what it has shown of its thinking so far
     safety: dict[str, str] | None = None  # Gemini's thresholds by category (GEMINI_SAFETY), where the block set some
+    image: dict[str, str] | None = None  # Gemini's image settings (GEMINI_IMAGE: aspect_ratio, image_size), where it set some
     temperature: float | None = None  # sampling the block set (flows: sampling); None: the provider's own
     top_p: float | None = None
 
@@ -1043,6 +1053,8 @@ class Gemini(Adapter):
         # a category a model refuses, named by itself or by its place (safety_settings[i])
         "safety": Field(("safetySettings",), ("safetysettings", "harmcategory"), 4, "items", key="category",
                         index=r"safety_?settings\[(\d+)\]"),
+        # the pictures' ratio and size (GEMINI_IMAGE): a text model, or one without that size, refuses them
+        "image": Field(("generationConfig", "imageConfig"), ("imageconfig", "aspectratio", "imagesize"), 5),
         # the image models (Nano Banana) take no bound on the output (local-inference U63) and no function calling (T102)
         "max_output": Field(("generationConfig", "maxOutputTokens"), ("maxoutputtokens",), 6),
         "tools": Field(("tools",), ("functioncalling",), 7),
@@ -1055,6 +1067,11 @@ class Gemini(Adapter):
         """Put the block's thresholds (opts.safety) into `body`, less the categories `model` refused."""
         self._field(body, model, "safety", [{"category": c, "threshold": v} for c, v in (opts.safety or {}).items()
                                             if self.takes(model, f"safety:{c}")] or None)
+
+    def _image_config(self, body: dict[str, Any], model: str, opts: Options) -> None:
+        """Put the block's image settings (opts.image) into `body` as the API names them, unless `model` refused them."""
+        names = {"aspect_ratio": "aspectRatio", "image_size": "imageSize"}
+        self._field(body, model, "image", {names[k]: v for k, v in (opts.image or {}).items() if k in names} or None)
 
     @staticmethod
     def _image(p: Picture) -> dict[str, Any]:
@@ -1147,6 +1164,7 @@ class Gemini(Adapter):
         self._effort(body, model, opts)
         self._thoughts(body, model, opts)
         self._safety(body, model, opts)
+        self._image_config(body, model, opts)
         self._sampling(body, model, opts)
         url = f"{self.base}/models/{model}:" + ("generateContent" if live is None else "streamGenerateContent?alt=sse")
         r = await self._post(http, url, body, self._headers(key), live)

@@ -136,6 +136,10 @@ export default {
   '하위 에이전트를 부른다 (같은 키 · 모델)': 'Calls helper agents (the same key and model)',
   '비운 칸은 이 사이트가 정한 값(회색 글씨)을 씁니다. 새 대화는 여기서 마지막으로 정한 설정으로 시작합니다.': 'An empty field takes the value this site set (in grey). A new conversation starts with the settings last set here.',
   '안전 설정': 'Safety settings',
+  '그림': 'Pictures',
+  '종횡비': 'Aspect ratio',
+  '크기': 'Size',
+  '그림을 그리는 모델이 받습니다. 비운 칸은 모델의 기본이고, 받지 않는 모델에는 빼고 보냅니다.': 'For a model that makes pictures. A blank one is the model\'s default; a model that does not take it is sent the rest.',
   '비운 범주는 모델의 기본을 따릅니다. 어떤 설정으로도 풀리지 않는 보호는 늘 남습니다.': 'An empty category keeps the model\'s default. What no setting lifts stays blocked whatever is set.',
   '답할 모델이 없어 시스템 지시만 남깁니다.': 'No model can answer: only the system instruction is kept.',
   // onkey.ts
