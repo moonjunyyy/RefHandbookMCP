@@ -296,6 +296,8 @@ CHAT_HANDBOOK = ("2. Your RefHandbook session {session} is already open: the run
                  "nor end. Its item in hand is at the end of this brief (IN HAND): do it as its card says, then ack it; ack "
                  "gives the next. Go on until nothing is in hand. Every handbook tool names your session; it is filled in "
                  "when you leave it out.\n")
+CHAT_TOOLLESS = ("You answer one turn of the user's chat, and you take no tools: what you write, and any picture you make, "
+                 "is the answer the user is shown. Answer the user's last message.")
 CHAT_ORDERS = ("To look things up, not to follow now: the orders RefHandbook gives every conversation (its first call, start, "
                "is done for you: your session above is open), and below them what start showed.\n{orders}")
 
@@ -804,6 +806,8 @@ class Crew:
         run = a["run"]
         grant = self.team.grant(run)
         sid = a.get("hb_session")
+        if a.get("toolless"):  # a model that takes no tools (an image model): the turn and the conversation, nothing to call
+            return "\n\n".join([CHAT_TOOLLESS, n["content"], f"The conversation so far:\n{self.g.node(run)['content']}"])
         parts = [CHAT_STEPS.format(handbook=CHAT_HANDBOOK.format(session=sid) if sid else "", last=3 if sid else 2),
                  n["content"], f"The conversation so far (the run's goal, agent {aid}):\n{self.g.node(run)['content']}"]
         parts += self._sandbox(a, run, grant)
@@ -973,6 +977,7 @@ class Crew:
             if writer is not None:
                 opts.live, opts.think, opts.thought = writer, ctx.chat["thinking"], writer.thought
             ctx.adapter.refused.setdefault(model, set()).update(info.get("refused") or [])
+            ctx.adapter.left_out.setdefault(model, set()).update(info.get("refuses") or [])
             step = await self._call(ctx, model, opts)
             if writer is not None:
                 writer.flush()
@@ -988,6 +993,14 @@ class Crew:
                 self.team.add_usage(aid, {**step.usage, **self._cost(ctx, model, step.usage)})
                 if opts.effort and self.g.node(aid)["attrs"].get("effort") != (step.effort or ""):
                     self.team.update_agent(aid, effort=step.effort or "")  # what was sent: "" none
+            if step.pictures:
+                self._drawn(ctx, step.pictures)
+            if not step.calls and step.no_tools:  # a model that takes no tools (an image model): its text is its answer
+                with self.lock:
+                    if ctx.chat:
+                        self.team.update_agent(aid, reply=step.text, live=step.text)
+                if self._auto_finish(ctx, step, "done"):
+                    return
             if not step.calls:
                 nudges += 1
                 if step.refusal or nudges > NUDGES or ctx.closing:  # its last turn: what it wrote is what it hands in
@@ -1034,6 +1047,10 @@ class Crew:
         lines = ctx.transcript.lines(ctx.seg)
         if not lines:
             with self.lock:
+                routes = self.team.grant(ctx.run)["routes"]
+                model = routes[ctx.route]["model"] if ctx.route < len(routes) else ""
+                if "tools" in ((ctx.key.model_info.get(model) or {}).get("refuses") or []):
+                    self.team.update_agent(ctx.aid, toolless=True)  # its brief and its session follow (_chat_brief)
                 shown = self._open_handbook(ctx)
                 brief = self._brief(ctx.aid, shown)
                 given = self.g.node(ctx.aid)["attrs"].get("pictures") or []
@@ -1097,15 +1114,20 @@ class Crew:
             log.warning("crew %s: the model list of %s/%s: %s", self.uid, *who, e)
 
     async def _learn(self, ctx: Ctx, model: str) -> None:
-        """Keep with the key the effort levels `model` refused in this call, for the agents after it."""
+        """Keep with the key what `model` refused in this call — effort levels, fields of a request — for the agents
+        after it (agent-providers U14: a run that learns it afresh pays a refused call every time)."""
         info = ctx.key.model_info.setdefault(model, {})
         new = sorted(set(ctx.adapter.refused.get(model, ())) - set(info.get("refused") or []))
-        if not new:
+        out = sorted(set(ctx.adapter.left_out.get(model, ())) - set(info.get("refuses") or []))
+        if not new and not out:
             return
-        info["refused"] = sorted(set(info.get("refused") or []) | set(new))
+        if new:
+            info["refused"] = sorted(set(info.get("refused") or []) | set(new))
+        if out:
+            info["refuses"] = sorted(set(info.get("refuses") or []) | set(out))
         if self.keys is not None:
             try:
-                await asyncio.to_thread(self.keys.learn, self.uid, ctx.key.provider, ctx.key.label, model, new)
+                await asyncio.to_thread(self.keys.learn, self.uid, ctx.key.provider, ctx.key.label, model, new, out)
             except (KeyError_, OSError) as e:
                 log.warning("crew %s: keeping what %s refused: %s", self.uid, model, e)
 
@@ -1287,6 +1309,8 @@ class Crew:
         given = a.get("handbook")
         if given is None or a.get("hb_session"):
             return ""
+        if a.get("toolless"):
+            return ""  # a model that takes no tools cannot work a session: it is not opened (its words stay the chat's)
         before = self.g.node(ctx.run)["attrs"].get("session") or given.get("session", "")
         try:
             with graphs.within(self.ws.hb):
@@ -1421,6 +1445,29 @@ class Crew:
             with self.lock:
                 self.team.lease(ctx.aid, self.rid, LEASE)
         return "\n".join(taking.result())
+
+    def _drawn(self, ctx: Ctx, pictures: list[P.Picture]) -> list[str]:
+        """Keep the pictures a model made in its answer as files of the run (/work/runs/<id>/drawn/), and say them on
+        the agent (`drawn`): a chat shows them under its reply (local-inference U63). Their paths."""
+        d = f"/work/runs/{ctx.run.split(':', 1)[1]}/drawn"
+        ends = {v: k for k, v in P.PICTURE_TYPES.items()}
+        paths = []
+        with self.lock:
+            if not self.ws.taken(d):
+                self.ws.mkdir(d)
+            had = list(self.g.node(ctx.aid)["attrs"].get("drawn") or [])
+            for p in pictures:
+                try:
+                    data = base64.b64decode(p.data, validate=False)
+                except (ValueError, TypeError):
+                    continue
+                path = f"{d}/{ctx.aid.rsplit(':', 1)[1]}-{len(had) + len(paths) + 1}.{ends.get(p.mime, 'png')}"
+                with self.ws.open_put(self._path(ctx, path)) as f:
+                    f.write(data)
+                paths.append(path)
+            if paths:
+                self.team.update_agent(ctx.aid, drawn=[*had, *paths])
+        return paths
 
     def _picture(self, ctx: Ctx, path: str) -> P.Picture:
         """The picture at `path` of the workspace, as a model is shown it; ValueError where it cannot be."""

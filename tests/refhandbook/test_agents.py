@@ -1940,6 +1940,42 @@ def test_a_field_a_model_refuses_is_left_out_by_one_rule_the_least_of_them_first
     assert "thinking" in bodies[1] and "temperature" not in bodies[1] and a.left_out["claude-x"] == {"temperature"}
 
 
+def test_a_model_that_takes_no_tools_answers_the_chat_with_its_pictures_and_is_known_so_next_time(tmp_path, ks):
+    """local-inference U63: an image model refuses the tools; its text is the chat's reply, the pictures it made are kept
+    as the run's files and named on the agent (drawn), and what it refused is kept with the key — the next turn briefs it
+    without steps to call and opens no handbook session for it."""
+    ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
+    briefs = []
+
+    class Drawing(P.Fake):
+        async def step(self, http, key, model, system, tools, history, opts):  # noqa: ANN001
+            if len(history) == 1:
+                briefs.append(history[0]["text"])
+            self.left_out.setdefault(model, set()).update({"tools", "max_output"})
+            return P.Step([{"role": "assistant", "text": "노을 그림이에요"}], "노을 그림이에요", [], {"input": 5, "output": 5}, "STOP",
+                          pictures=[P.Picture("image/png", "iVBORw0KGgo=", "picture 1")], no_tools=True)
+
+    fake = Drawing(lambda *a: {})
+    crew = _crew(tmp_path, ks, None, adapter_for=lambda k: fake)
+    run = _flow_run(crew, {"steps": [block("answer", "answer", reply=True, handbook={"said": "노을을 그려 줘"})]})
+    asyncio.run(_drive(crew, run))
+    g = crew.g
+    aid = g.node(crew.team.root(run))["attrs"]["flow_path"][0]["agent"]
+    a = g.node(aid)["attrs"]
+    assert a["reply"] == "노을 그림이에요" and crew.team.result(run)["content"].endswith("노을 그림이에요")
+    assert len(a["drawn"]) == 1 and a["drawn"][0].startswith(f"/work/runs/{run.split(':', 1)[1]}/drawn/")
+    assert (crew.ws.work / a["drawn"][0].removeprefix("/work/")).read_bytes().startswith(b"\x89PNG")
+    info = ks.get("moon", "anthropic", "main").model_info
+    assert set(next(iter(info.values()))["refuses"]) == {"tools", "max_output"}, info
+    assert "1. Call reply" in briefs[0]  # not known yet the first time
+    # the next turn: known to take no tools
+    run2 = _flow_run(crew, {"steps": [block("answer", "answer", reply=True, handbook={"said": "또"})]})
+    asyncio.run(_drive(crew, run2))
+    a2 = g.node(g.node(crew.team.root(run2))["attrs"]["flow_path"][0]["agent"])["attrs"]
+    assert briefs[1].startswith("You answer one turn of the user's chat, and you take no tools") and "Call reply" not in briefs[1]
+    assert a2.get("toolless") and not a2.get("hb_session") and a2["reply"] == "노을 그림이에요"
+
+
 def test_a_helpers_model_is_the_users_to_choose_and_a_plain_block_works_alone(tmp_path, ks):
     ks.put("moon", "anthropic", "main", "sk-ant-api03-abcdefghijklmnop")
     seen = {}

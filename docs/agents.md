@@ -329,6 +329,19 @@ loop:
     document names for the field, found along `effort_path`): which of them one model takes is not said
     there. Where nothing is said, the 400 above finds the levels, and the runner keeps them with the key
     (`refused`), so the next agent starts from them.
+  - **What a model refuses of a request, by one rule** (2027-01-02, agent-providers U14 · local-inference U63):
+    every field a request carries that a model may refuse is one row of `Adapter.fields` (`providers.Field`: its
+    place, how the provider's errors name it, its rank, and what is done — left out; the next level, for effort;
+    the named items of a list, for Gemini's safety; another name, for Chat Completions' `max_tokens` →
+    `max_completion_tokens`). One reader, `Adapter._yielded`, holds a 400 against the fields sent: of those it names,
+    the lowest rank yields — a level down (0), top_p (1), temperature (2), being shown the thinking (3), the adapter's
+    own (4–5: safety, fallbacks, include, stream_options), the output's bound (6), the tools (7) — and stays so for
+    that model (`left_out`, `refused`). What was refused is kept with the key (`refuses` beside `refused`, while the
+    provider says the same of the model), so the next agent asks as the model takes from its first call. Gemini's
+    image models (Nano Banana) refuse `maxOutputTokens` and function calling: they are asked without them, and a model
+    that takes no tools says so (`Step.no_tools`): its text, and the pictures it made (`Step.pictures`, kept as the
+    run's files `drawn/`, named on the agent as `drawn`), is its answer — a chat's reply — and it finishes there. The
+    runner knows it from then on: its brief has no steps to call, and no handbook session is opened for it.
   - A key's model list is read again by the runner, the one process that can open the key, when it is
     older than `keys.RELIST` (a day): new models and levels come in without the key being registered again.
   - A `fake` adapter replays scripted turns for tests.
