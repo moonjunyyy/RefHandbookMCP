@@ -54,11 +54,10 @@ export async function notices(): Promise<HTMLElement | null> {
         button(t('시험'), b => attempt(d, b), 'secondary'), button(t('끄기'), b => off(d, b), 'secondary')));
     const row = (name: Child, what: Child, more: Child = h('span')): HTMLElement => h('div', { class: 'value many' }, h('span', { class: 'label' }, name), h('div', null, what), more);
     replace(body, !here && row(t('이 기기'), able === 'yes' ? button(t('알림 받기'), on) : empty(WHY[able]())), devices.length > 0 && [
-      row(t('알릴 것'), kinds.map(k => h('div', { 'data-kind': `${k.app}.${k.kind}` },
-        toggle(h('span', null, k.title, ' ', h('span', { class: 'muted small' }, k.of)), k.on,
-          async v => { await push.put(`/kinds/${encodeURIComponent(k.app)}/${encodeURIComponent(k.kind)}`, { on: v }); k.on = v; }),
-        k.description && help(k.description)))),
-      row(t('받는 기기'), devices.map(device), help(t('내용을 숨기면 몇 건인지만 잠금 화면에 보입니다.')))]);
+      row(t('알릴 것'), kinds.map(k => h('div', { class: 'inline-field', 'data-kind': `${k.app}.${k.kind}` },
+        toggle(k.title, k.on, async v => { await push.put(`/kinds/${encodeURIComponent(k.app)}/${encodeURIComponent(k.kind)}`, { on: v }); k.on = v; }),
+        k.description && help(k.description), h('span', { class: 'muted small' }, k.of)))),
+      row([t('받는 기기'), ' ', help(t('내용을 숨기면 몇 건인지만 잠금 화면에 보입니다.'))], devices.map(device))]);
   };
   await draw();
   return Object.assign(section({ name: t('알림'), about: t('사이트를 열어 두지 않아도 이 기기로 알립니다. 무엇을 알릴지는 계정에 남고, 받을지는 기기마다 정합니다.') }, body), { id: 'notices' });

@@ -43,7 +43,7 @@ run('notices', async ({ ctx, page, step, open, texts, mock, sleep, shot, provoke
   // ── a browser that can do nothing of the kind ──
   await open('/settings', '#notices');
   step('a browser without push says so, and has no button', (await texts('#notices .empty')).join() === '이 브라우저는 알림을 받지 못합니다.' && !(await texts('#notices button')).includes('알림 받기'), (await texts('#notices .empty')).join());
-  step('what is told and the other devices are there all the same', (await texts('#notices [data-kind] .switch')).join() === '답을 기다리는 것 MCP' && (await texts('#notices [data-device] b')).join() === 'Safari · iPhone');
+  step('what is told and the other devices are there all the same', (await texts('#notices [data-kind] .switch')).join() === '답을 기다리는 것' && (await texts('#notices [data-device] b')).join() === 'Safari · iPhone');
   const phone = await (await ctx.browser().newContext({ viewport: { width: 390, height: 844 }, userAgent: IPHONE, locale: 'ko-KR' }));
   await mock.install(phone);
   const p2 = await phone.newPage(); watch(p2);
