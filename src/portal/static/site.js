@@ -665,10 +665,10 @@ try {
   last = d.last ?? {};
 } catch {
 }
-const asked = /* @__PURE__ */ new Map();
+const asked$1 = /* @__PURE__ */ new Map();
 let letGo = () => void 0, stands = false;
 function keeps(name, now) {
-  asked.set(name, now);
+  asked$1.set(name, now);
 }
 const stood = (name) => steps.get(here)?.[name] ?? null;
 const lately = (name) => last[name] ?? null;
@@ -680,7 +680,7 @@ function goesItself() {
 function note() {
   if (!stands) return;
   const said2 = {};
-  for (const [k, now] of asked) {
+  for (const [k, now] of asked$1) {
     const x = now();
     if (x !== null) said2[k] = x;
   }
@@ -718,7 +718,7 @@ function stays(at) {
 }
 function leaves() {
   letGo();
-  asked.clear();
+  asked$1.clear();
   stands = false;
 }
 function returned() {
@@ -2741,8 +2741,8 @@ export {
   stats,
   stays,
   step,
-  stood,
   stick,
+  stood,
   store,
   svg,
   t,

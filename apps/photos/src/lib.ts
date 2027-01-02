@@ -15,7 +15,7 @@ import { fullOf, pageOf } from './paths';
 import { away, send } from './put';
 import { AWAY, FILE, LIKE, MOVE } from './signs';
 import { nodeOf, under, zipOf } from './tree';
-import type { Node } from './tree';
+import { Node } from './tree';
 import { t } from './i18n';
 
 export const API = '/photos/api/v1/libraries';
